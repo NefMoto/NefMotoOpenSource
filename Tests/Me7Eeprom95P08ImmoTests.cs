@@ -37,9 +37,10 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void TryDisable_sets_both_status_bytes_and_nothing_else()
+        public void TryDisable_sets_both_status_bytes_and_those_checksums_only()
         {
             byte[] image = Image(0x01, 0x01);
+            image[600] = 0x5A;
             byte[] before = (byte[])image.Clone();
 
             Me7Eeprom95040Immo.Result result = Me7Eeprom95P08Immo.TryDisable(image);
@@ -47,9 +48,13 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(Me7Eeprom95040Immo.Result.Applied, result);
             Assert.Equal(Me7Eeprom95P08Immo.ImmoOff, image[Me7Eeprom95P08Immo.ImmoOffset1]);
             Assert.Equal(Me7Eeprom95P08Immo.ImmoOff, image[Me7Eeprom95P08Immo.ImmoOffset2]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, Me7Eeprom95040Checksum.Validate(image).PageChecksumKinds[1]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, Me7Eeprom95040Checksum.Validate(image).PageChecksumKinds[2]);
+            Assert.Equal(0x5A, image[600]);
             for (int i = 0; i < image.Length; i++)
             {
-                if (i == Me7Eeprom95P08Immo.ImmoOffset1 || i == Me7Eeprom95P08Immo.ImmoOffset2)
+                if (i == Me7Eeprom95P08Immo.ImmoOffset1 || i == Me7Eeprom95P08Immo.ImmoOffset2
+                    || i == 0x1E || i == 0x1F || i == 0x2E || i == 0x2F)
                 {
                     continue;
                 }
@@ -80,6 +85,31 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(Me7Eeprom95040Immo.Result.Refused, Me7Eeprom95P08Immo.TryDisable(new byte[512]));
             Assert.Equal(Me7Eeprom95040Immo.Result.AlreadyOff, Me7Eeprom95P08Immo.TryDisable(Image(0x02, 0x02)));
             Assert.Equal(Me7Eeprom95040Immo.Result.AlreadyOn, Me7Eeprom95P08Immo.TryEnable(Image(0x01, 0x01)));
+        }
+
+        [Fact]
+        public void TryDisable_on_a_95160_leaves_the_second_half()
+        {
+            byte[] image = new byte[Me7Eeprom95P08Immo.LargeEepromSize];
+            image[Me7Eeprom95P08Immo.ImmoOffset1] = 0x01;
+            image[Me7Eeprom95P08Immo.ImmoOffset2] = 0x01;
+            image[512] = 0x5A;
+            image[0x410] = 0x3C;
+            image[image.Length - 1] = 0x77;
+            byte[] before = (byte[])image.Clone();
+
+            Assert.Equal(Me7Eeprom95040Immo.Result.Applied, Me7Eeprom95P08Immo.TryDisable(image));
+            Assert.Equal(Me7Eeprom95P08Immo.ImmoOff, image[Me7Eeprom95P08Immo.ImmoOffset1]);
+            Assert.Equal(Me7Eeprom95P08Immo.ImmoOff, image[Me7Eeprom95P08Immo.ImmoOffset2]);
+            Assert.NotEqual(before[0x1E], image[0x1E]);
+            Assert.NotEqual(before[0x2E], image[0x2E]);
+            Assert.Equal(0x5A, image[512]);
+            Assert.Equal(0x3C, image[0x410]);
+            Assert.Equal(0x77, image[image.Length - 1]);
+            for (int i = 512; i < image.Length; i++)
+            {
+                Assert.Equal(before[i], image[i]);
+            }
         }
     }
 }

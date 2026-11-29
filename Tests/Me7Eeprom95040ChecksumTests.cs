@@ -173,18 +173,18 @@ namespace NefMotoOpenSource.Tests
             byte p28_14 = data[28 * 16 + 14] = 0x11;
             byte p28_15 = data[28 * 16 + 15] = 0x22;
 
-            var before = Me7Eeprom95040Checksum.Validate(data, 0, table);
+            var before = Me7Eeprom95040Checksum.Validate(data, table);
 
             Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, before.PageChecksumKinds[20]);
             Assert.False(before.AllChecksumPagesValid);
 
-            int updated = Me7Eeprom95040Checksum.CorrectChecksums(data, 0, table);
+            int updated = Me7Eeprom95040Checksum.CorrectChecksums(data, table);
 
             Assert.Equal(1, updated);
             Assert.Equal(p28_14, data[28 * 16 + 14]);
             Assert.Equal(p28_15, data[28 * 16 + 15]);
-            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, Me7Eeprom95040Checksum.Validate(data, 0, table).PageChecksumKinds[20]);
-            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, Me7Eeprom95040Checksum.Validate(data, 0, table).PageChecksumKinds[28]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, Me7Eeprom95040Checksum.Validate(data, table).PageChecksumKinds[20]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, Me7Eeprom95040Checksum.Validate(data, table).PageChecksumKinds[28]);
         }
 
         [Fact]
@@ -237,6 +237,134 @@ namespace NefMotoOpenSource.Tests
             image[15] = Me7Eeprom95040Checksum.Page0Signature;
 
             Assert.Null(Me7Eeprom95040Checksum.OversizedReadStatus(image, device));
+        }
+
+        [Fact]
+        public void OversizedReadStatus_scores_a_95P08_on_the_first_512()
+        {
+            const string device = "95P08 SSC 1024 B";
+            ushort[] table = ShippedTable();
+            table[20] = 0x0C37;
+            var image = new byte[Me7Eeprom95P08Immo.EepromSize];
+            BuildImageWithValidChecksums(table).CopyTo(image, 0);
+            image[600] = 0xA5;
+
+            var ok = Me7Eeprom95040Checksum.Validate(image, table);
+            Assert.True(ok.AllChecksumPagesValid);
+            Assert.Equal(ok.FormatStatusMessage(chip: "95P08"), Me7Eeprom95040Checksum.OversizedReadStatus(image, device, table));
+
+            image[20 * 16 + 14] ^= 0xFF;
+            var failed = Me7Eeprom95040Checksum.Validate(image, table);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, failed.PageChecksumKinds[20]);
+            Assert.Equal(failed.FormatStatusMessage(chip: "95P08"), Me7Eeprom95040Checksum.OversizedReadStatus(image, device, table));
+
+            var wide = new byte[Me7Eeprom95P08Immo.LargeEepromSize];
+            BuildImageWithValidChecksums(table).CopyTo(wide, 0);
+            wide[0x410] = 0x3C;
+            Assert.Equal(
+                ok.FormatStatusMessage(chip: "95160"),
+                Me7Eeprom95040Checksum.OversizedReadStatus(wide, "95160 SSC 2048 B", table));
+            Assert.Equal(0x3C, wide[0x410]);
+
+            Assert.Equal(1, Me7Eeprom95040Checksum.CorrectChecksums(image, table));
+            Assert.Equal(0xA5, image[600]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, Me7Eeprom95040Checksum.Validate(image, table).PageChecksumKinds[20]);
+        }
+
+        [Fact]
+        public void P63SizeAdvice_only_when_every_page_fails_on_port_6_pin_3()
+        {
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            Array.Fill(blank, (byte)0xFF);
+            var failed = Me7Eeprom95040Checksum.Validate(blank);
+            var p63 = Pin(6, 3);
+
+            Assert.Equal("Try 95P08, 1024 bytes.", Me7Eeprom95040Checksum.P63SizeAdvice(p63, failed));
+            Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(Pin(4, 7), failed));
+
+            byte[] almost = BuildImageWithValidChecksums();
+            Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(p63, Me7Eeprom95040Checksum.Validate(almost)));
+            almost[1 * 16 + 14] ^= 0xFF;
+            Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(p63, Me7Eeprom95040Checksum.Validate(almost)));
+        }
+
+        [Fact]
+        public void Validate_on_a_long_image_skips_blank_pages_and_clears_page_31_bit_6()
+        {
+            const int page31 = 31;
+            const ushort bit6 = 0x0040;
+            ushort cleared = (ushort)(Me7Eeprom95040Checksum.GetPageDescriptor(page31) & ~bit6);
+            int pageOffset = page31 * Me7Eeprom95040Checksum.PageSize;
+            byte[] image = BlankLongImage();
+            for (int i = 0; i < 14; i++)
+            {
+                image[pageOffset + i] = (byte)(i + 1);
+            }
+
+            WriteStoredChecksum(image, page31, cleared);
+            ushort stored = (ushort)(image[pageOffset + 14] | (image[pageOffset + 15] << 8));
+
+            var result = Me7Eeprom95040Checksum.Validate(image);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, result.PageChecksumKinds[page31]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.None, result.PageChecksumKinds[5]);
+            Assert.Equal(0, result.PagesInvalid);
+            Assert.True(result.AllChecksumPagesValid);
+
+            image[pageOffset + 14] = (byte)((stored + 1) & 0xFF);
+            image[pageOffset + 15] = (byte)((stored + 1) >> 8);
+            Assert.Equal(
+                Me7Eeprom95040Checksum.PageChecksumKind.Bad,
+                Me7Eeprom95040Checksum.Validate(image).PageChecksumKinds[page31]);
+
+            Me7Eeprom95040Checksum.WritePageChecksum(image, page31);
+            Assert.Equal(stored, (ushort)(image[pageOffset + 14] | (image[pageOffset + 15] << 8)));
+            Assert.Equal(0xFF, image[(5 * 16) + 14]);
+            Assert.Equal(0xFF, image[(5 * 16) + 15]);
+
+            image[pageOffset + 14] = (byte)((stored + 1) & 0xFF);
+            image[pageOffset + 15] = (byte)((stored + 1) >> 8);
+            Assert.Equal(1, Me7Eeprom95040Checksum.CorrectChecksums(image));
+            Assert.Equal(stored, (ushort)(image[pageOffset + 14] | (image[pageOffset + 15] << 8)));
+            Me7Eeprom95040Checksum.WritePageChecksum(image, 5);
+            Assert.Equal(0xFF, image[(5 * 16) + 14]);
+            Assert.Equal(0xFF, image[(5 * 16) + 15]);
+
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            for (int i = 0; i < blank.Length; i++)
+            {
+                blank[i] = 0xFF;
+            }
+
+            var failed = Me7Eeprom95040Checksum.Validate(blank);
+            Assert.True(failed.PagesChecked > 0);
+            Assert.Equal(failed.PagesChecked, failed.PagesInvalid);
+
+            var withTable = BlankLongImage();
+            var tableResult = Me7Eeprom95040Checksum.Validate(withTable, ShippedTable());
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, tableResult.PageChecksumKinds[5]);
+            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, tableResult.PageChecksumKinds[page31]);
+        }
+
+        private static byte[] BlankLongImage()
+        {
+            var image = new byte[2048];
+            for (int i = 0; i < image.Length; i++)
+            {
+                image[i] = 0xFF;
+            }
+
+            return image;
+        }
+
+        private static BootstrapInterface.BootmodeEepromSettings Pin(byte port, byte pin)
+        {
+            return new BootstrapInterface.BootmodeEepromSettings
+            {
+                PortNumber = port,
+                PinNumber = pin,
+                EepromType = BootstrapInterface.BootmodeEepromType.Type95040,
+                Size = Me7Eeprom95040Checksum.EepromSize
+            };
         }
 
         private static byte[] BuildImageWithValidChecksums(ushort[]? table = null)

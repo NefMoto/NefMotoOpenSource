@@ -16,7 +16,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 
 - **KWP2000** (ISO 14230) - Full support for diagnostic and programming operations
 - **KWP1281** - Legacy protocol support for older ECUs
-- **Boot Mode** - Connection, ECU information reading, register access, flash read/write (ME7/Simos3/EDC15; C167 loader), and SPI EEPROM read/write (95040 on ME7.1/ME7.5, 95P08 on ME7.1.1). Layout auto-detect from device ID. Bootmode implementation is derived from [C167BootTool](https://github.com/EcuProg7/C167BootTool) (ME7BootTool.py). M5.9.2 is an 80C196 ECU and does not answer this loader.
+- **Boot Mode** - Connection, ECU information reading, register access, flash read/write (ME7/Simos3/EDC15; C167 loader), and SPI EEPROM read/write (95040 on ME7.1/ME7.5, 95P08 and 95160 on ME7.1.1). Layout auto-detect from device ID. Bootmode implementation is derived from [C167BootTool](https://github.com/EcuProg7/C167BootTool) (ME7BootTool.py). M5.9.2 is an 80C196 ECU and does not answer this loader.
 
 ### Connection Methods
 
@@ -26,7 +26,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 ### ECU Operations
 
 - Read and write flash memory with verification
-- Read and write physical SPI EEPROM in bootmode (95040 on ME7.1 / ME7.5, 95P08 on ME7.1.1), including immo off. Lockout reset and clearing the `P0602` flag stay on a 95040 image
+- Read and write physical SPI EEPROM in bootmode (95040 on ME7.1 / ME7.5, 95P08 and 95160 on ME7.1.1), including immo off. Lockout reset and clearing the `P0602` flag use the 512-byte map on a 95040, a 95P08, or a 95160
 - Erase flash sectors
 - Read ECU identification information (KWP2000 and Bootmode)
 - Bootmode ECU information: Device ID, CPU family, system registers (SYSCON, BUSCON, ADDRSEL), memory status

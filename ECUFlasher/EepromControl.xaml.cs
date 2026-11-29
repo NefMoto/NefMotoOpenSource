@@ -295,6 +295,36 @@ namespace ECUFlasher
             return IsNamedPart(image, "95P08");
         }
 
+        private bool Is95160Layout(byte[] image)
+        {
+            return IsNamedPart(image, "95160");
+        }
+
+        private bool IsLongMap(byte[] image)
+        {
+            return Is95P08Layout(image) || Is95160Layout(image);
+        }
+
+        private bool HasPageChecksum(byte[] image)
+        {
+            return Is95040Layout(image) || IsLongMap(image);
+        }
+
+        private string MapChipName(byte[] image)
+        {
+            if (Is95160Layout(image))
+            {
+                return "95160";
+            }
+
+            if (Is95P08Layout(image))
+            {
+                return "95P08";
+            }
+
+            return "95040";
+        }
+
         private bool IsNamedPart(byte[] image, string name)
         {
             return SelectedPart != null
@@ -305,7 +335,7 @@ namespace ECUFlasher
 
         private bool ImmoIsOff(byte[] image)
         {
-            if (Is95P08Layout(image))
+            if (IsLongMap(image))
             {
                 return Me7Eeprom95P08Immo.IsOff(image);
             }
@@ -556,9 +586,9 @@ namespace ECUFlasher
                 return false;
             }
 
-            if (!Is95040Layout(mDisplayedImage))
+            if (!HasPageChecksum(mDisplayedImage))
             {
-                reasonsDisabled.Add("Lockout and P0602 apply to a 95040 512-byte image");
+                reasonsDisabled.Add("Lockout and P0602 apply to a 95040 or the first 512 bytes of a 95P08 or 95160");
                 return false;
             }
 
@@ -587,14 +617,14 @@ namespace ECUFlasher
                 turnOn = Me7Eeprom95040Immo.IsOff(mDisplayedImage);
                 offsetDescription = "0x012 and 0x022";
             }
-            else if (Is95P08Layout(mDisplayedImage))
+            else if (IsLongMap(mDisplayedImage))
             {
                 turnOn = Me7Eeprom95P08Immo.IsOff(mDisplayedImage);
                 offsetDescription = "0x012 and 0x022";
             }
             else
             {
-                reasonsDisabled.Add("Immo applies to a 95040 512-byte image or a 95P08 1024-byte image");
+                reasonsDisabled.Add("Immo applies to a 95040, a 95P08, or a 95160");
                 return false;
             }
 
@@ -869,7 +899,7 @@ namespace ECUFlasher
 
         private string EditImmo(byte[] image)
         {
-            if (Is95P08Layout(image))
+            if (IsLongMap(image))
             {
                 return ImmoEdit(
                     Me7Eeprom95P08Immo.IsOff(image),
@@ -1069,36 +1099,12 @@ namespace ECUFlasher
             }
 
             ushort[] imageTable = null;
-            if (Is95040Layout(dataToWrite))
+            if (HasPageChecksum(dataToWrite))
             {
                 imageTable = CurrentImageTable();
-                var checksum = Me7Eeprom95040Checksum.Validate(dataToWrite, 0, imageTable);
-                if (!checksum.AllChecksumPagesValid)
+                if (!ConfirmShippedChecksums(dataToWrite, imageTable))
                 {
-                    string csPrompt =
-                        "ME7 95040 data-page checksums are invalid (" + checksum.PagesInvalid + " bad / " + checksum.PagesChecked + " checked).\n"
-                        + "Pages 28-29 (HW/SW ID) are ignored and will not be changed.\n\n"
-                        + "Yes = correct data-page checksums, then continue\n"
-                        + "No = write the file as-is\n"
-                        + "Cancel = abort";
-
-                    UserPromptResult csResult = App.DisplayUserPrompt(
-                        "EEPROM Checksums Invalid",
-                        csPrompt,
-                        UserPromptType.YES_NO_CANCEL);
-
-                    if (csResult == UserPromptResult.CANCEL || csResult == UserPromptResult.NONE)
-                    {
-                        return;
-                    }
-
-                    if (csResult == UserPromptResult.YES)
-                    {
-                        int pagesUpdated = Me7Eeprom95040Checksum.CorrectChecksums(dataToWrite, 0, imageTable);
-                        App.DisplayStatusMessage(
-                            "Corrected " + pagesUpdated + " EEPROM data-page checksum(s); pages 28-29 left unchanged.",
-                            StatusMessageType.USER);
-                    }
+                    return;
                 }
             }
 
@@ -1132,6 +1138,43 @@ namespace ECUFlasher
                 verify,
                 imageTable);
             StartBootmodeEepromOperation(operation, OnWriteBootmodeEepromCompleted);
+        }
+
+        private bool ConfirmShippedChecksums(byte[] dataToWrite, ushort[] imageTable)
+        {
+            var checksum = Me7Eeprom95040Checksum.Validate(dataToWrite, imageTable);
+            if (checksum.AllChecksumPagesValid)
+            {
+                return true;
+            }
+
+            string device = MapChipName(dataToWrite);
+            string csPrompt =
+                "ME7 " + device + " data-page checksums are invalid (" + checksum.PagesInvalid + " bad / " + checksum.PagesChecked + " checked).\n"
+                + "Pages 28-29 (HW/SW ID) are ignored and will not be changed.\n\n"
+                + "Yes = correct data-page checksums, then continue\n"
+                + "No = write the file as-is\n"
+                + "Cancel = abort";
+
+            UserPromptResult csResult = App.DisplayUserPrompt(
+                "EEPROM Checksums Invalid",
+                csPrompt,
+                UserPromptType.YES_NO_CANCEL);
+
+            if (csResult == UserPromptResult.CANCEL || csResult == UserPromptResult.NONE)
+            {
+                return false;
+            }
+
+            if (csResult == UserPromptResult.YES)
+            {
+                int pagesUpdated = Me7Eeprom95040Checksum.CorrectChecksums(dataToWrite, imageTable);
+                App.DisplayStatusMessage(
+                    "Corrected " + pagesUpdated + " EEPROM data-page checksum(s); pages 28-29 left unchanged.",
+                    StatusMessageType.USER);
+            }
+
+            return true;
         }
 
         private void OnWriteBootmodeEepromCompleted(Operation operation, bool success)
@@ -1173,7 +1216,6 @@ namespace ECUFlasher
             {
                 App.DisplayStatusMessage(caption, StatusMessageType.USER);
             }
-            Pages.Clear();
             mDisplayedImage = (image != null && image.Length > 0) ? image : null;
             OnPropertyChanged(new PropertyChangedEventArgs("HasEepromImage"));
             RefreshGrid();
@@ -1188,17 +1230,55 @@ namespace ECUFlasher
                 return;
             }
 
-            Pages.Clear();
-            if (Is95040Layout(mDisplayedImage))
+            if (HasPageChecksum(mDisplayedImage))
             {
                 ushort[] imageTable = CurrentImageTable();
-                var validation = Me7Eeprom95040Checksum.Validate(mDisplayedImage, 0, imageTable);
-                ShowLegend(mDisplayedImage, validation.AllChecksumPagesValid);
-                for (int page = 0; page < Me7Eeprom95040Checksum.PageCount; page++)
+                int windowLength = Math.Min(
+                    Me7Eeprom95040Checksum.EepromSize,
+                    mDisplayedImage.Length);
+                var window = new byte[windowLength];
+                Array.Copy(mDisplayedImage, 0, window, 0, windowLength);
+                byte[] scored = mDisplayedImage.Length > window.Length ? mDisplayedImage : window;
+                var validation = Me7Eeprom95040Checksum.Validate(scored, imageTable);
+                Me7Eeprom95040Checksum.PageChecksumKind[] kinds = validation.PageChecksumKinds;
+                bool checksumsOk = validation.AllChecksumPagesValid;
+
+                byte[] legendImage = window;
+                if (window.Length < Me7Eeprom95040Checksum.EepromSize)
                 {
-                    Pages.Add(BuildRow(mDisplayedImage, page, validation.PageChecksumKinds[page], imageTable));
+                    legendImage = new byte[Me7Eeprom95040Checksum.EepromSize];
+                    Array.Copy(window, legendImage, window.Length);
                 }
 
+                ShowLegend(legendImage, checksumsOk);
+                var rows = new List<EepromPageRow>();
+                int pageSize = Me7Eeprom95040Checksum.PageSize;
+                for (int page = 0; page < Me7Eeprom95040Checksum.PageCount; page++)
+                {
+                    int pageOffset = page * pageSize;
+                    if (pageOffset >= window.Length)
+                    {
+                        break;
+                    }
+
+                    int count = Math.Min(pageSize, window.Length - pageOffset);
+                    rows.Add(count == pageSize
+                        ? BuildRow(scored, page, kinds[page], imageTable)
+                        : BuildPlainRow(window, pageOffset, count));
+                }
+
+                if (IsLongMap(mDisplayedImage))
+                {
+                    int tail = window.Length;
+                    while (tail < mDisplayedImage.Length)
+                    {
+                        int count = Math.Min(pageSize, mDisplayedImage.Length - tail);
+                        rows.Add(BuildPlainRow(mDisplayedImage, tail, count));
+                        tail += count;
+                    }
+                }
+
+                ReplacePages(rows);
                 return;
             }
 
@@ -1223,7 +1303,13 @@ namespace ECUFlasher
                 checksumsOk);
         }
 
-        private void SetLegend(bool loaded, string immo, string skc, string p0602, string lockout, bool checksumsOk = false)
+        private void SetLegend(
+            bool loaded,
+            string immo,
+            string skc,
+            string p0602,
+            string lockout,
+            bool checksumsOk = false)
         {
             string kind = loaded ? null : "Empty";
             Legend.Clear();
@@ -1253,31 +1339,38 @@ namespace ECUFlasher
 
         private void ShowPlaceholder()
         {
-            Pages.Clear();
             int size = SelectedPart != null ? (int)SelectedPart.Size : Me7Eeprom95040Checksum.EepromSize;
-            AddByteRows(size, true, null);
+            ReplacePages(BuildByteRows(size, true, null));
         }
 
         private void AddPlainRows(byte[] image)
         {
-            Pages.Clear();
-            AddByteRows(image.Length, false, image);
+            ReplacePages(BuildByteRows(image.Length, false, image));
         }
 
-        private void AddByteRows(int size, bool empty, byte[] image)
+        private void ReplacePages(List<EepromPageRow> rows)
         {
+            Pages = new ObservableCollection<EepromPageRow>(rows);
+            OnPropertyChanged(new PropertyChangedEventArgs("Pages"));
+        }
+
+        private static List<EepromPageRow> BuildByteRows(int size, bool empty, byte[] image)
+        {
+            var rows = new List<EepromPageRow>();
             int pageSize = Me7Eeprom95040Checksum.PageSize;
             if (size <= 0)
             {
-                return;
+                return rows;
             }
 
             int pages = (size + pageSize - 1) / pageSize;
             for (int page = 0; page < pages; page++)
             {
                 int count = Math.Min(pageSize, size - (page * pageSize));
-                Pages.Add(empty ? BuildEmptyRow(page, count) : BuildPlainRow(image, page, count));
+                rows.Add(empty ? BuildEmptyRow(page, count) : BuildPlainRow(image, page * pageSize, count));
             }
+
+            return rows;
         }
 
         private static EepromPageRow BuildEmptyRow(int page, int count)
@@ -1310,33 +1403,32 @@ namespace ECUFlasher
             };
         }
 
-        private static EepromPageRow BuildPlainRow(byte[] image, int page, int count)
+        private static EepromPageRow BuildPlainRow(byte[] image, int offset, int count)
         {
-            int pageOffset = page * Me7Eeprom95040Checksum.PageSize;
             var cells = new List<EepromByteCell>(count);
             var ascii = new List<EepromAsciiChar>(count);
             for (int index = 0; index < count; index++)
             {
-                int offset = pageOffset + index;
-                byte value = image[offset];
+                int address = offset + index;
+                byte value = image[address];
                 bool printable = value >= 32 && value <= 126;
                 cells.Add(new EepromByteCell
                 {
                     Hex = value.ToString("X2"),
                     Kind = "Plain",
-                    ToolTip = "0x" + offset.ToString("X3")
+                    ToolTip = "0x" + address.ToString("X3")
                 });
                 ascii.Add(new EepromAsciiChar
                 {
                     Text = (printable ? ((char)value).ToString() : "."),
                     Kind = "Plain",
-                    ToolTip = "0x" + offset.ToString("X3")
+                    ToolTip = "0x" + address.ToString("X3")
                 });
             }
 
             return new EepromPageRow
             {
-                Offset = "0x" + pageOffset.ToString("X3"),
+                Offset = "0x" + offset.ToString("X3"),
                 Ascii = ascii,
                 Cells = cells
             };

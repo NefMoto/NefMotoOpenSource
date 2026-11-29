@@ -66,9 +66,7 @@ namespace Communication
 
             ee.Immo1 = Me7Eeprom95040Fields.ImmoOff;
             ee.Immo2 = Me7Eeprom95040Fields.ImmoOff;
-            Me7Eeprom95040Fields.Write(image, ee);
-            Me7Eeprom95040Checksum.WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo1)));
-            Me7Eeprom95040Checksum.WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo2)));
+            Store(image, ee);
             return Result.Applied;
         }
 
@@ -92,10 +90,14 @@ namespace Communication
 
             ee.Immo1 = Me7Eeprom95040Fields.ImmoOn;
             ee.Immo2 = Me7Eeprom95040Fields.ImmoOn;
-            Me7Eeprom95040Fields.Write(image, ee);
-            Me7Eeprom95040Checksum.WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo1)));
-            Me7Eeprom95040Checksum.WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo2)));
+            Store(image, ee);
             return Result.Applied;
+        }
+
+        private static void Store(byte[] image, Me7Eeprom95040Fields.Image ee)
+        {
+            Me7Eeprom95040Fields.Write(image, ee);
+            Me7Eeprom95040Checksum.WriteImmoPageChecksums(image);
         }
     }
 }

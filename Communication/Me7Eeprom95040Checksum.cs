@@ -43,6 +43,7 @@ namespace Communication
         private const ushort ChecksumBitMask = 0x0040;
         private const int ImageTablePrefixPages = 20;
         private const int Page20 = 20;
+        private const int Page31 = 31;
 
         /// <summary>
         /// Flags for a page-20 check when no flash table was found. Bit 6 is clear, so the
@@ -87,15 +88,15 @@ namespace Communication
             public PageChecksumKind[] PageChecksumKinds { get; set; }
 
             /// <summary>User-facing summary for status log / prompts.</summary>
-            public string FormatStatusMessage(bool warnOnly = false)
+            public string FormatStatusMessage(bool warnOnly = false, string chip = "95040")
             {
                 if (AllChecksumPagesValid)
                 {
-                    return $"ME7 95040 page checksums OK ({PagesChecked} data pages).";
+                    return "ME7 " + chip + " page checksums OK (" + PagesChecked + " data pages).";
                 }
 
                 string suffix = warnOnly ? "; writing anyway." : ".";
-                return $"Warning: ME7 95040 page checksums failed ({PagesInvalid} bad / {PagesChecked} data pages checked){suffix}";
+                return "Warning: ME7 " + chip + " page checksums failed (" + PagesInvalid + " bad / " + PagesChecked + " data pages checked)" + suffix;
             }
         }
 
@@ -120,11 +121,12 @@ namespace Communication
         /// <summary>
         /// Descriptor used to score <paramref name="page"/>. An image table replaces the shipped
         /// list. With no table, page 20 uses <see cref="Page20MatchFlags"/> only when the stored
-        /// word already matches that formula; a mismatch stays unchecked.
+        /// word already matches that formula; a mismatch stays unchecked. On a 95160, page 31 is
+        /// scored with bit 6 clear.
         /// </summary>
         public static ushort ActiveDescriptor(int page, byte[] data, int pageOffset, ushort[] imageTable)
         {
-            if (imageTable != null && imageTable.Length == PageCount)
+            if (HasImageTable(imageTable))
             {
                 return imageTable[page];
             }
@@ -144,7 +146,7 @@ namespace Communication
                 return 0;
             }
 
-            return PageDescriptors[page];
+            return ShippedDescriptor(page, data);
         }
 
         /// <summary>
@@ -181,14 +183,20 @@ namespace Communication
         }
 
         /// <summary>
-        /// Status for a bootmode read whose selected size is over 512 bytes, using the shipped
-        /// list on the first 512. Null means the plain OK line still applies.
+        /// Status for a bootmode read longer than 512 bytes. A 95P08 or a 95160
+        /// uses the 32-page sum. Null means the plain OK line still applies.
         /// </summary>
-        public static string OversizedReadStatus(byte[] data, string deviceName)
+        public static string OversizedReadStatus(byte[] data, string deviceName, ushort[] imageTable = null)
         {
             if (data == null || deviceName == null)
             {
                 return null;
+            }
+
+            string chip = MapChip(deviceName);
+            if (chip != null)
+            {
+                return Validate(data, imageTable).FormatStatusMessage(chip: chip);
             }
 
             if (Validate(data).AllChecksumPagesValid)
@@ -204,19 +212,60 @@ namespace Communication
             return null;
         }
 
-        public static ValidationResult Validate(byte[] data, int dataOffset = 0, ushort[] imageTable = null)
+        /// <summary>
+        /// Set when a 512-byte type-1 read on P6.3 fails every checksummed page.
+        /// Null for any other pin, size, or a partial mismatch.
+        /// </summary>
+        public static string P63SizeAdvice(BootstrapInterface.BootmodeEepromSettings settings, ValidationResult result)
+        {
+            if (settings == null
+                || result == null
+                || settings.PortNumber != 6
+                || settings.PinNumber != 3
+                || settings.EepromType != BootstrapInterface.BootmodeEepromType.Type95040
+                || settings.Size != EepromSize
+                || result.PagesChecked == 0
+                || result.PagesInvalid != result.PagesChecked)
+            {
+                return null;
+            }
+
+            return "Try 95P08, 1024 bytes.";
+        }
+
+        private static string MapChip(string deviceName)
+        {
+            if (deviceName.StartsWith("95160"))
+            {
+                return "95160";
+            }
+
+            if (deviceName.StartsWith("95P08"))
+            {
+                return "95P08";
+            }
+
+            return null;
+        }
+
+        public static ValidationResult Validate(byte[] data, ushort[] imageTable = null)
         {
             var result = new ValidationResult();
             result.PageChecksumKinds = new PageChecksumKind[PageCount];
 
-            if (data == null || data.Length < dataOffset + EepromSize)
+            if (data == null || data.Length < EepromSize)
             {
                 return result;
             }
 
             for (int page = 0; page < PageCount; page++)
             {
-                int pageOffset = dataOffset + (page * PageSize);
+                int pageOffset = page * PageSize;
+                if (SkipBlankPage(data, pageOffset, imageTable))
+                {
+                    continue;
+                }
+
                 ushort descriptor = ActiveDescriptor(page, data, pageOffset, imageTable);
                 if ((descriptor & ChecksumPresentMask) == 0)
                 {
@@ -260,41 +309,55 @@ namespace Communication
 
         /// <summary>
         /// Writes the Bosch checksum for one page. Pages 28-29 and pages with no checksum bit are left unchanged.
+        /// On an image longer than 512 bytes, a blank page is left unchanged. On a 95160, page 31 is written with bit 6 clear.
         /// </summary>
-        public static void WritePageChecksum(byte[] data, int page, int dataOffset = 0)
+        public static void WritePageChecksum(byte[] data, int page)
         {
             if (data == null || page < 0 || page >= PageCount || IsChecksumExemptPage(page))
             {
                 return;
             }
 
-            if (data.Length < dataOffset + EepromSize)
+            if (data.Length < EepromSize)
             {
                 return;
             }
 
-            ushort descriptor = PageDescriptors[page];
+            int pageOffset = page * PageSize;
+            if (SkipBlankPage(data, pageOffset, null))
+            {
+                return;
+            }
+
+            ushort descriptor = ShippedDescriptor(page, data);
+
             if ((descriptor & ChecksumPresentMask) == 0)
             {
                 return;
             }
 
-            int pageOffset = dataOffset + (page * PageSize);
             ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)page, descriptor);
             data[pageOffset + 14] = (byte)(expected & 0xFF);
             data[pageOffset + 15] = (byte)(expected >> 8);
         }
 
+        public static void WriteImmoPageChecksums(byte[] image)
+        {
+            WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo1)));
+            WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo2)));
+        }
+
         /// <summary>
         /// Writes Bosch page checksums for checksummed pages in place.
         /// Pages 28-29 are never modified. With no image table, page 20 is not written.
-        /// Returns how many pages were updated.
+        /// On an image longer than 512 bytes and no table, a blank page is left unchanged.
+        /// On a 95160, page 31 is written with bit 6 clear. Returns how many pages were updated.
         /// </summary>
-        public static int CorrectChecksums(byte[] data, int dataOffset = 0, ushort[] imageTable = null)
+        public static int CorrectChecksums(byte[] data, ushort[] imageTable = null)
         {
             int pagesUpdated = 0;
 
-            if (data == null || data.Length < dataOffset + EepromSize)
+            if (data == null || data.Length < EepromSize)
             {
                 return 0;
             }
@@ -306,7 +369,12 @@ namespace Communication
                     continue;
                 }
 
-                int pageOffset = dataOffset + (page * PageSize);
+                int pageOffset = page * PageSize;
+                if (SkipBlankPage(data, pageOffset, imageTable))
+                {
+                    continue;
+                }
+
                 ushort descriptor = ActiveDescriptor(page, data, pageOffset, imageTable);
                 if ((descriptor & ChecksumPresentMask) == 0)
                 {
@@ -326,6 +394,55 @@ namespace Communication
             }
 
             return pagesUpdated;
+        }
+
+        private static ushort ShippedDescriptor(int page, byte[] data)
+        {
+            ushort descriptor = PageDescriptors[page];
+            if (page == Page31 && Is95160(data))
+            {
+                descriptor = (ushort)(descriptor & ~ChecksumBitMask);
+            }
+
+            return descriptor;
+        }
+
+        private static bool SkipBlankPage(byte[] data, int pageOffset, ushort[] imageTable)
+        {
+            return !HasImageTable(imageTable) && IsLongImage(data) && IsBlankPage(data, pageOffset);
+        }
+
+        private static bool HasImageTable(ushort[] imageTable)
+        {
+            return imageTable != null && imageTable.Length == PageCount;
+        }
+
+        private static bool IsLongImage(byte[] data)
+        {
+            return data != null && data.Length > EepromSize;
+        }
+
+        private static bool Is95160(byte[] data)
+        {
+            return data != null && data.Length >= 2048;
+        }
+
+        private static bool IsBlankPage(byte[] data, int pageOffset)
+        {
+            if (data == null || pageOffset < 0 || data.Length < pageOffset + PageSize)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < PageSize; i++)
+            {
+                if (data[pageOffset + i] != 0xFF)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool PrefixMatches(byte[] flash, int at)

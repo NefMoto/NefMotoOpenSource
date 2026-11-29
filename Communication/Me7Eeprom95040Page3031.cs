@@ -132,7 +132,10 @@ namespace Communication
 
         private static bool Loaded(byte[] image)
         {
-            return image != null && image.Length == Me7Eeprom95040Checksum.EepromSize;
+            return image != null
+                && (image.Length == Me7Eeprom95040Checksum.EepromSize
+                    || image.Length == Me7Eeprom95P08Immo.EepromSize
+                    || image.Length == Me7Eeprom95P08Immo.LargeEepromSize);
         }
 
         private static Result Commit(
