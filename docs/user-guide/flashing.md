@@ -95,30 +95,21 @@ Do not use entire-flash erase to “fix” a BT/BB mismatch.
 Flash read and write use the same operations as this tab and print the same confirmation before connecting. `kwp info`, `kwp dtc read`, `kwp dtc clear`, `bootmode info`, `bootmode verify`, `bootmode reset`, and `bootmode immo off` connect without that prompt. The installer places `ecuflash.exe` in `C:\Program Files\NefMotoECUFlasher`, next to the memory layouts.
 
 ```text
-ecuflash -h
-ecuflash --help
 ecuflash --version
-ecuflash usb
-ecuflash layouts
-ecuflash --layout
-ecuflash kwp info -o info.txt
+ecuflash <layouts|usb>
+ecuflash <kwp|bootmode> info -o boot.txt
 ecuflash kwp dtc read -o dtcs.txt
 ecuflash kwp dtc clear
-ecuflash bootmode info -o boot.txt
-ecuflash bootmode immo off
-ecuflash bootmode immo off --95p08 -o backup.bin
+ecuflash bootmode immo off [--95040|--95P08|--95080|--95160] [-o backup.bin]
+ecuflash bootmode eeprom read [--95040|--95P08|--95080|--95160] -o eeprom.bin
+ecuflash bootmode eeprom write [--95040|--95P08|--95080|--95160] -i eeprom.bin
 ecuflash bootmode verify -i image.bin
 ecuflash bootmode reset
-ecuflash kwp read full --layout 29F800BB -o out.bin
-ecuflash kwp read full --layout 512k -o out.bin
-ecuflash kwp read full -o calibration.bin
-ecuflash kwp read diff -i base.bin -o out.bin
-ecuflash kwp write full -i image.bin
-ecuflash kwp write diff -i image.bin
-ecuflash bootmode read full -o out.bin
-ecuflash bootmode read diff -i base.bin -o out.bin
-ecuflash bootmode write full -i image.bin
-ecuflash bootmode write diff -i image.bin
+ecuflash kwp read full --layout <29F800BB|29F400BB|29F200|...> -o out.bin
+ecuflash kwp read full --layout <1M|512k|256k|...> -o out.bin
+ecuflash <kwp|bootmode> read full -o out.bin
+ecuflash <kwp|bootmode> read diff -i base.bin -o out.bin
+ecuflash <kwp|bootmode> write <full|diff> -i image.bin
 ```
 
 - No arguments, `-h`, and `-?` print the usage and exit. `--help` prints the command descriptions and options. `--version` prints the build version and exits. None of them connect.
@@ -129,8 +120,9 @@ ecuflash bootmode write diff -i image.bin
 - `kwp info` reads ECU identification in the standard session, the same entries as **Read ECU Info**. Lines go to stdout; `-o` writes them to a file instead of stdout.
 - `bootmode info` reads the boot-mode ECU information. The ECU must already be in boot mode. Lines go to stdout; `-o` writes them to a file instead of stdout. See [Bootmode](bootmode.md).
 - `kwp dtc read` prints each diagnostic trouble code on stdout, the same list as **Read DTCs**. `-o` writes those lines to a file instead of stdout. `kwp dtc clear` clears that list, the same tester clear as **Clear DTCs**. It does not checksum the programming flag. A programming session must be left with an ignition cycle first. A held M5.9.2 session uses the KWP1281 fault list. See [Getting started](getting-started.md#logging-and-dtcs).
-- `bootmode immo off` reads the physical EEPROM, sets immo off, saves the image from before that edit, and writes the chip. The ECU must already be in boot mode. The default preset is `95040` SSC, 512 bytes, chip select P4.7 (ME7.1 and ME7.5). `--95p08` selects `95P08` SSC, 1024 bytes, chip select P6.3 (ME7.1.1). The bytes at `0x012` and `0x022` must match. They are set to `0x02`. On a `95040` the page 1 and page 2 checksums are corrected. The default backup names are `eeprom-95040-before-immo.bin` and `eeprom-95p08-before-immo.bin`. `-o` chooses that file. An existing file is left in place and the chip is not written. The write is verified unless `--no-verify` is set. If immo is already off, the chip is not written. See [Bootmode](bootmode.md).
-- `-i` is the image to write, or the file a diff read or `bootmode verify` compares. `-o` is the file a read saves, the info or DTC lines, or the immo-off backup.
+- `bootmode eeprom read` reads the physical EEPROM and saves it. It does not write the chip. `-o` is required. An existing file is left in place. `bootmode eeprom write` writes `-i` to the chip and asks before connecting. `-f` answers that prompt. The file length must match the part. Checksums are not changed. The write is verified unless `--no-verify` is set. The default part is `95040` on P4.7. `--95P08`, `--95080`, and `--95160` select those parts on P6.3. The part letters are not case sensitive. The ECU must already be in boot mode.
+- `bootmode immo off` reads the physical EEPROM, sets the immo bytes, saves the image from before that edit, and writes the chip. A `95160` is 2048 bytes on P6.3, and Immo Off uses the same map window. Most ME7.1, and ME7.5, compare the selected copy with `0x02`. Both flags clear leaves `0x012`, which this edit changes. Some ME7.1 images copy those bytes and do not compare them with `0x02`. On ME7.1.1 a clear status flag selects `0x002`, which this edit does not change. See [Bootmode](bootmode.md). The ECU must already be in boot mode. The default preset is `95040` SSC, 512 bytes, chip select P4.7 (ME7.1 and ME7.5). `--95P08` selects the 1024-byte part with A8 and A9 in the opcode. `--95080` selects the 1024-byte 16-bit part. Both use P6.3. The part letters are not case sensitive. `--95160` selects a `95160`, 2048 bytes, on P6.3. `--95040` is the default part. The bytes at `0x012` and `0x022` must match. They are set to `0x02`. Page 1 and page 2 checksums are corrected. The default backup name is `eeprom-` plus the part, then `-before-immo.bin`. `-o` chooses that file. An existing file is left in place and the chip is not written. The write is verified unless `--no-verify` is set. If immo is already off, the chip is not written. See [Bootmode](bootmode.md).
+- `-i` is the flash or EEPROM image to write, or the file a diff read or `bootmode verify` compares. `-o` is the file a flash or EEPROM read saves, the info or DTC lines, or the immo-off backup.
 - `--layout` is a basename from [Layout](#layout), or `1m`/`1mb` (`29F800BB`), `512k`/`512kb` (`29F400BB`), or `256k`/`256kb` (`29F200`). Case does not matter. When `-i` is present and `--layout` is omitted, those same three sizes are selected from the file length. Any other length asks for `--layout`. A full KWP read with no `--layout` copies `0x0000`-`0xBFFF` on a held M5.9.2 session (pin 43 off +12 V). That is the calibration, not the whole flash. Any other ECU still needs `--layout`. `29F800BB` is not assumed. The image length must match the layout before a write starts.
 - KWP uses fast init. `--slow` uses slow init. `--baud` sets the session baud. The default list is 124800, 52800, 38400, 10400, 9600.
 - Boot mode defaults to 57600. The ECU must already be in boot mode. See [Bootmode](bootmode.md). Diff read and diff write checksum each sector on the ECU. Boot mode reads the chip id and builds the layout. A boot-mode write checksums each programmed sector unless `--no-verify` is set. `bootmode verify -i` checksums each sector against that file. `bootmode reset` sends command `0x32` and closes the port. See [Bootmode](bootmode.md#flash).
