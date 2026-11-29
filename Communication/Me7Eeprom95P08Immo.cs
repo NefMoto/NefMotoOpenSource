@@ -21,14 +21,16 @@ Contact by Email: nyet@nyet.org
 namespace Communication
 {
     /// <summary>
-    /// Immobilizer status patch for a 95P08 image (1024 bytes, C167BootTool type 1).
-    /// Off sets the mirrored bytes at 0x012 and 0x022 to 0x02 when they match.
-    /// On sets that pair back to 0x01 when both are 0x02.
-    /// The page checksum for this image is not known, so those bytes stay as they are.
+    /// Immobilizer status patch for a 95P08 (1024 bytes) or a 95160 (2048 bytes).
+    /// A 95P08 uses one address byte with A8 and A9 in the opcode. A 95160 uses
+    /// a 16-bit address. Off sets the mirrored bytes at 0x012 and 0x022
+    /// to 0x02 when they match. On sets that pair back to 0x01 when both are 0x02.
+    /// Pages 1 and 2 use the 95040 checksum. Bytes outside the map window stay.
     /// </summary>
     public static class Me7Eeprom95P08Immo
     {
         public const int EepromSize = 1024;
+        public const int LargeEepromSize = 2048;
         public const byte ImmoOn = 0x01;
         public const byte ImmoOff = 0x02;
         public const int ImmoOffset1 = 0x012;
@@ -51,7 +53,8 @@ namespace Communication
 
         private static bool Fits(byte[] image)
         {
-            return image != null && image.Length == EepromSize;
+            return image != null
+                && (image.Length == EepromSize || image.Length == LargeEepromSize);
         }
 
         private static Me7Eeprom95040Immo.Result TrySet(byte[] image, byte value, bool enable)
@@ -86,6 +89,7 @@ namespace Communication
 
             image[ImmoOffset1] = value;
             image[ImmoOffset2] = value;
+            Me7Eeprom95040Checksum.WriteImmoPageChecksums(image);
             return Me7Eeprom95040Immo.Result.Applied;
         }
     }
