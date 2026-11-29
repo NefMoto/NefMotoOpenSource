@@ -28,7 +28,11 @@ Key bytes in this table include the odd parity bit. KWP1281 `01 8A` is the conne
 Two table shapes:
 
 - `0x01` is KWP1281 (keys `01 8A`) and `0x11` is KWP2000 (keys `EF 8F`). `0x33` is the OBD entry, also gated by a coding word.
-- `0x01` is KWP2000 directly. There is no `0x11` entry. Calibration ident `1A 9B` that does not contain `M5.9` keeps the ME7 path ([M5.9.2](M5.9.2.md)).
+- `0x01` is KWP2000 directly. There is no `0x11` entry.
+
+Logged KWP2000 keys are `6F` `0F` on ME7 and on the M5.9.2 programming wake. Calibration-string detection is fragile. The programming-wake reply is a different string from the calibration block in the flash file. Some ME7 replies contain no family name. The same engine text appears on ME7 and on M5.9.2. After a KWP2000 connect that did not pass through KWP1281, one `10 81` is sent with no baud byte. The ME7 writer stays unless the reply is `7F 10 12` ([M5.9.2](M5.9.2.md)).
+
+In the shape catalog, `slow_01` value `first-wake` on a direct image means this table answered KWP2000 on the first init. That is the ME7 writer, not the speed-byte writer.
 
 ### KWP1281 then KWP2000 on `0x01`
 
@@ -39,7 +43,7 @@ Only the first shape. This is the path the tool takes with **Connect address** `
 - Tester sends end of communication (`0x06`). An idle counter starts.
 - A second slow init at `0x01`, while the counter is inside its limits and engine speed is 0, answers with the `0x11` entry's keys `EF 8F` and complement `0xFE`.
 
-With the engine running the second `0x01` answers KWP1281 again, and the tool falls through to its `0x11` retry.
+With the engine running the second `0x01` answers KWP1281 again. The tool holds that session and does not try `0x11`.
 
 ## Fast init
 
@@ -56,6 +60,6 @@ After the header, the application's receive state machine calls an address filte
 
 Only StartCommunication is filtered: after the `EF 8F` reply the tool uses 1-byte headers (`0x0n`).
 
-The physical byte is `0x10`, or `0x01` on images whose filter compares with that literal. It becomes `0x11` when the low word of RAM `0xE048` matches an image constant. The reply source byte comes from the physical byte.
+The physical byte is a RAM value. The scanned images do not compare an immediate address in that filter. It becomes `0x11` when the low word of RAM `0xE048` matches an image constant. The reply source byte comes from the physical byte.
 
 The tool's physical fast-init order (`0x10`, then the connect address, `0x01`, `0x11`) covers both physical targets. Functional fast init is unchanged.

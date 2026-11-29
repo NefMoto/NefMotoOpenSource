@@ -104,7 +104,7 @@ Yes/No/Cancel prompt about persistent data on a sector that is **not** the boot 
 
 **Slow or fast init?** Slow init is the default. Use fast only when you know it works. Fast init takes significantly less time to connect, but is not always supported. [Getting started](getting-started.md#connect-with-slow-init)
 
-**Slow init address `0x01` or `0x11`?** `0x01` works everywhere. `0x11` connects in about half the time on ECUs that support it; not after a flash write. [Which to use](../KWP2000.md#which-to-use)
+**Slow init address `0x01` or `0x11`?** See [Connect with slow init](getting-started.md#connect-with-slow-init). `0x11` is faster where the image has that entry, and it fails where the image has none.
 
 **Will my HEX-V2 / HEX-NET work?** No.
 

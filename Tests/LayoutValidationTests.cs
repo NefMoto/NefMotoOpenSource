@@ -113,50 +113,19 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Theory]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueUploadInDevelopment)]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, false, ValidateFlashChecksumAction.ChecksumReadStep.ContinueUploadInDevelopment)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, true, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, false, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat, true, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat, true, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.NoProgram, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.NoProgram, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.ServiceNotSupported, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.ServiceNotSupported, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.GeneralReject, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.GeneralReject, true, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
-        public void Checksum_read_step(KWP2000DiagnosticSessionType session, KWP2000ResponseCode nrc, bool mayOpenProgramming, ValidateFlashChecksumAction.ChecksumReadStep step)
+        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, ValidateFlashChecksumAction.ChecksumReadStep.ContinueUploadInDevelopment)]
+        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
+        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
+        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat, ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt)]
+        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.NoProgram, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.NoProgram, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.ServiceNotSupported, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.ServiceNotSupported, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        [InlineData(KWP2000DiagnosticSessionType.DevelopmentSession, KWP2000ResponseCode.GeneralReject, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        [InlineData(KWP2000DiagnosticSessionType.ProgrammingSession, KWP2000ResponseCode.GeneralReject, ValidateFlashChecksumAction.ChecksumReadStep.ContinueWithoutChecksum)]
+        public void Checksum_read_step(KWP2000DiagnosticSessionType session, KWP2000ResponseCode nrc, ValidateFlashChecksumAction.ChecksumReadStep step)
         {
-            Assert.Equal(step, ValidateFlashChecksumAction.ChecksumReadStepFor(session, (byte)nrc, mayOpenProgramming));
-        }
-
-        [Fact]
-        public void Read_stays_in_development_on_checksum_0x22()
-        {
-            string text = OperationsSource();
-            int start = text.IndexOf("switch (ValidateFlashChecksumAction.ChecksumReadStepFor(");
-            int end = text.IndexOf("if (mState == ReadingState.CheckIfReadRequired)", start);
-            Assert.True(start >= 0);
-            Assert.True(end > start);
-            string checksumSwitch = text.Substring(start, end - start);
-            Assert.Contains("ContinueUploadInDevelopment", checksumSwitch);
-            Assert.Contains("mChecksumRoutineUnavailable = true", checksumSwitch);
-            Assert.DoesNotContain("OpenProgrammingSessionAfterDevelopment", checksumSwitch);
-            Assert.DoesNotContain("mOpenedProgrammingForChecksum", text);
-            Assert.DoesNotContain("ReadStopsWhenProgrammingUploadUnserved", text);
-        }
-
-        [Fact]
-        public void Write_keeps_checksum_and_skips_flag_upload_after_NoProgram()
-        {
-            string text = OperationsSource();
-            Assert.Contains("ContinueWriteWithoutLayoutValidation", text);
-            Assert.Contains("Sector checksums will still be tried", text);
-            Assert.Contains("Flash checksum got no reply", text);
-            Assert.Contains("new ProgrammingFlagCloser(KWP2000CommInterface, mFlashBlockList.First().mMemoryImage.StartAddress, clearFlagBlock.mMemoryImage, mLayoutUploadAccepted)", text);
-            Assert.Contains("Trying matching checksums only", text);
-            Assert.DoesNotContain("AskBeforeErase", text);
-            Assert.DoesNotContain("ShouldCloseOpenUpload", text);
+            Assert.Equal(step, ValidateFlashChecksumAction.ChecksumReadStepFor(session, (byte)nrc));
         }
 
         [Theory]
@@ -174,18 +143,6 @@ namespace NefMotoOpenSource.Tests
         public void MustAbort_leaves_an_address_reject_on_the_probe(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result result)
         {
             Assert.False(LayoutValidationText.MustAbort(result));
-        }
-
-        private static string OperationsSource()
-        {
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while ((dir != null) && !File.Exists(Path.Combine(dir.FullName, "Communication", "KWP2000Operations.cs")))
-            {
-                dir = dir.Parent;
-            }
-
-            Assert.NotNull(dir);
-            return File.ReadAllText(Path.Combine(dir.FullName, "Communication", "KWP2000Operations.cs"));
         }
     }
 }

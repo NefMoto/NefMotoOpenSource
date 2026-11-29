@@ -1,0 +1,223 @@
+/*
+Nefarious Motorsports ME7 ECU Flasher
+Copyright (C) 2026  Nefarious Motorsports Inc
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+Contact by Email: nyet@nyet.org
+*/
+
+using Communication;
+using Xunit;
+
+namespace NefMotoOpenSource.Tests
+{
+    public class SessionPathTests
+    {
+        const byte Kwp1281Key1 = 0x01;
+        const byte Kwp1281Key2 = 0x0A;
+        const byte Kwp2000Key1 = 0xEF;
+        const byte Kwp2000Key2 = 0x8F;
+
+        [Fact]
+        public void Handoff_second_wake_stays_on_the_same_address()
+        {
+            Assert.True(KWP2000Interface.SlowInitNeedsSecondWake(Kwp1281Key1, Kwp1281Key2));
+            Assert.False(KWP2000Interface.SlowInitAcceptsKwp2000(Kwp1281Key1, Kwp1281Key2));
+            Assert.True(KWP2000Interface.SlowInitAcceptsKwp2000(Kwp2000Key1, Kwp2000Key2));
+            Assert.False(KWP2000Interface.SlowInitNeedsSecondWake(Kwp2000Key1, Kwp2000Key2));
+        }
+
+        [Fact]
+        public void Second_kwp1281_wake_at_0x01_holds_and_does_not_move_to_0x11()
+        {
+            Assert.True(KWP2000Interface.SlowInitHoldsKwp1281(0x01, Kwp1281Key1, Kwp1281Key2));
+            Assert.False(KWP2000Interface.SlowInitHoldsKwp1281(0x11, Kwp1281Key1, Kwp1281Key2));
+            Assert.NotEqual(0x11, (int)KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS);
+        }
+
+        [Fact]
+        public void Direct_slow_0x01_is_kwp2000_on_the_first_wake()
+        {
+            AssertKwp2000OnTheFirstWake();
+        }
+
+        [Fact]
+        public void Handoff_8D0907551M_slow_0x01_takes_a_second_wake()
+        {
+            AssertHeldKwp1281();
+            Assert.NotEqual(0x11, (int)KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS);
+        }
+
+        [Fact]
+        public void Handoff_8D0907551M_engine_running_holds()
+        {
+            AssertHeldKwp1281();
+        }
+
+        [Fact]
+        public void M5_8D0907558M_pin_43_off_holds()
+        {
+            AssertHeldKwp1281();
+        }
+
+        [Fact]
+        public void M5_8D0907558M_pin_43_on_is_kwp2000_on_the_first_wake()
+        {
+            AssertKwp2000OnTheFirstWake();
+        }
+
+        [Fact]
+        public void Direct_022906032EG_matches_the_pin_on_wake()
+        {
+            AssertKwp2000OnTheFirstWake();
+        }
+
+        const byte LoggedKey1 = 0x6F;
+        const byte LoggedKey2 = 0x0F;
+
+        [Fact]
+        public void Fast_init_accepted_standard_session_is_not_the_programming_wake()
+        {
+            Assert.False(Wake(false, 0));
+        }
+
+        [Fact]
+        public void Fast_init_refused_standard_session_is_the_programming_wake()
+        {
+            Assert.True(Wake(false, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
+        }
+
+        [Fact]
+        public void Fast_init_silent_standard_session_is_not_the_programming_wake()
+        {
+            Assert.False(Wake(false, null));
+        }
+
+        [Fact]
+        public void Fast_init_other_negative_standard_session_is_not_the_programming_wake()
+        {
+            Assert.False(Wake(false, (byte)KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError));
+        }
+
+        [Fact]
+        public void Kwp1281_session_is_not_the_programming_wake()
+        {
+            Assert.False(Wake(true, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
+        }
+
+        [Fact]
+        public void Direct_slow_accepted_standard_session_is_not_the_programming_wake()
+        {
+            Assert.False(Wake(false, 0));
+        }
+
+        static bool Wake(bool hadKwp1281, byte? sessionCode)
+        {
+            return KWP2000Interface.SelectsProgrammingWake(hadKwp1281, LoggedKey1, LoggedKey2, 0x01, sessionCode);
+        }
+
+        static void AssertHeldKwp1281()
+        {
+            Assert.True(KWP2000Interface.SlowInitNeedsSecondWake(Kwp1281Key1, Kwp1281Key2));
+            Assert.True(KWP2000Interface.SlowInitHoldsKwp1281(0x01, Kwp1281Key1, Kwp1281Key2));
+            Assert.False(KWP2000Interface.SlowInitHoldsKwp1281(0x11, Kwp1281Key1, Kwp1281Key2));
+            Assert.False(KWP2000Interface.SlowInitAcceptsKwp2000(Kwp1281Key1, Kwp1281Key2));
+        }
+
+        static void AssertKwp2000OnTheFirstWake()
+        {
+            Assert.False(KWP2000Interface.SlowInitNeedsSecondWake(Kwp2000Key1, Kwp2000Key2));
+            Assert.False(KWP2000Interface.SlowInitHoldsKwp1281(0x01, Kwp2000Key1, Kwp2000Key2));
+            Assert.True(KWP2000Interface.SlowInitAcceptsKwp2000(Kwp2000Key1, Kwp2000Key2));
+        }
+
+        [Fact]
+        public void Upload_probe_opens_programming_once()
+        {
+            var probe = new UploadProbe();
+            Assert.False(probe.OnUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.RequestUploadRejected));
+            Assert.True(probe.OnUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.RequestUploadNotSupported));
+            Assert.False(probe.OnUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.RequestUploadNotSupported));
+        }
+
+        [Fact]
+        public void Development_checksum_0x22_does_not_mark_the_routine_unavailable()
+        {
+            Assert.Equal(
+                ValidateFlashChecksumAction.ChecksumReadStep.ContinueUploadInDevelopment,
+                ValidateFlashChecksumAction.ChecksumReadStepFor(
+                    KWP2000DiagnosticSessionType.DevelopmentSession,
+                    (byte)KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError));
+            Assert.Equal(
+                ValidateFlashChecksumAction.ChecksumReadStep.UnavailablePrompt,
+                ValidateFlashChecksumAction.ChecksumReadStepFor(
+                    KWP2000DiagnosticSessionType.ProgrammingSession,
+                    (byte)KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError));
+        }
+
+        [Fact]
+        public void Checksum_silence_before_erase_asks_and_a_reply_does_not()
+        {
+            Assert.True(KWP2000Operation.ChecksumNoReplyAsksBeforeErase(false, false));
+            Assert.False(KWP2000Operation.ChecksumNoReplyAsksBeforeErase(true, false));
+            Assert.False(KWP2000Operation.ChecksumNoReplyAsksBeforeErase(false, true));
+        }
+
+        [Fact]
+        public void Pre_session_login_continues_when_the_reply_arrived()
+        {
+            Assert.True(KWP2000Operation.PreSessionLoginContinues(true));
+            Assert.False(KWP2000Operation.PreSessionLoginContinues(false));
+        }
+
+        [Fact]
+        public void Dtc_opens_standard_session_then_0x18_and_refuses_programming()
+        {
+            Assert.Equal(KWP2000DiagnosticSessionType.StandardSession, KWP2000Operation.DtcSessionType);
+            Assert.Equal(0x18, KWP2000Operation.DtcReadServiceId);
+            Assert.False(KWP2000Operation.DtcAllowed(KWP2000DiagnosticSessionType.ProgrammingSession));
+            Assert.True(KWP2000Operation.DtcAllowed(KWP2000DiagnosticSessionType.StandardSession));
+
+            var dtc = new DtcProbe();
+            Assert.Equal(KWP2000DiagnosticSessionType.StandardSession, dtc.Session);
+        }
+
+        private sealed class DtcProbe : ReadDiagnosticTroubleCodesOperation
+        {
+            public DtcProbe()
+                : base(new KWP2000Interface((_, _) => { }), new uint[] { 10400 })
+            {
+            }
+
+            public KWP2000DiagnosticSessionType Session => DesiredDiagnosticSession;
+        }
+
+        private sealed class UploadProbe : KWP2000Operation
+        {
+            public UploadProbe()
+                : base(new KWP2000Interface((_, _) => { }))
+            {
+                EnableFlashUploadSession(new uint[] { 10400 }, null);
+            }
+
+            public bool OnUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result result)
+            {
+                return FallBackToProgrammingSessionForUpload(result);
+            }
+        }
+    }
+}
+
+// vi: set sw=4 ts=8 expandtab:

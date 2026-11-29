@@ -381,7 +381,7 @@ namespace Ecuflash
                     return FinishHeldDtcs(kwp, request.DtcClear, request.OutputPath);
                 }
 
-                if (kwp.CurrentDiagnosticSessionType == KWP2000DiagnosticSessionType.ProgrammingSession)
+                if (!KWP2000Operation.DtcAllowed(kwp.CurrentDiagnosticSessionType))
                 {
                     Error("ECU is in a programming session. Turn the ignition off first.");
                     return 1;

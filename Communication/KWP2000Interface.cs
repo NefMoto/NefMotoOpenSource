@@ -158,11 +158,11 @@ namespace Communication
         public const byte TESTER_ADDRESS = 0xF1;
 
         public const byte DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS = 0x01;//typical user connect address for slow init (KWP1281-first path)
-        public const byte DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS = 0x11;//KWP2000 address after KWP1281 handoff (Connect_SlowInit retry)
-        //ME7 compares all 8 bits of the 5-baud address with its table and ignores parity, so bit 7 must be 0: send 8N1, not 7O1 (0x11 would go out as 0x91)
+        public const byte DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS = 0x11;//user-typed slow address. Connect_SlowInit does not switch to it
+        //The ECU compares all 8 bits of the 5-baud address and ignores parity, so bit 7 must be 0: send 8N1, not 7O1 (0x11 would go out as 0x91)
 
         public const byte DEFAULT_ECU_FASTINIT_KWP2000_PHYSICAL_ADDRESS = 0x01;//KWP2000 physical address when using fast init
-        //physical targets tried in order, one per connection attempt; ME7.5 and many ME7.1 images drop any other physical target
+        //physical targets tried in order, one per connection attempt. The image filter compares a RAM byte, not an immediate address
         private static readonly byte[] FASTINIT_KWP2000_PHYSICAL_TARGETS = { 0x10, 0x01, 0x11 };
         public const byte DEFUALT_ECU_FASTINIT_KWP2000_FUNCTIONAL_ADDRESS_EXTERNAL_FLASH = 0xFE;
         public const byte DEFUALT_ECU_FASTINIT_KWP2000_FUNCTIONAL_ADDRESS_EXTERNAL_RAM = 0x02;
@@ -347,8 +347,8 @@ namespace Communication
         //functional 0x10 NO (configured by internal rom handler)
         //functional 0xFE YES (configured by external flash handler)
         //functional 0x02 UNTESTED (configured by external RAM handler)
-        //physical 0x11 is in FASTINIT_KWP2000_PHYSICAL_TARGETS; bench units gave no reply. Some images set the physical RAM byte to 0x11 when the low word of RAM 0xE048 matches an image constant
-        //physical 0x01 YES on images whose address filter compares against 0x01; 8E0909518, 06A906032NL, and the 4B0906018CH family want 0x10 (issue #123)
+        //physical 0x11 is in FASTINIT_KWP2000_PHYSICAL_TARGETS. Some images set the physical RAM byte to 0x11 when the low word of RAM 0xE048 matches an image constant
+        //The filter compares that RAM byte. No scanned image compares an immediate address. Some images want physical 0x10 (issue #123)
 
         // Fast init uses this address only. The physical scan that starts at 0x10 is skipped.
         public bool FastInitUseConnectAddressOnly { get; set; }
@@ -918,33 +918,29 @@ namespace Communication
             return !IsFirstWakeKWP2000() && !IsHeldKWP1281Session;
         }
 
-        // First wake was already KWP2000. There was no KWP1281 session.
-        // Slow init and fast init both count when the key bytes are the programming pair.
-        // Calibration ident 1A 9B that does not contain M5.9 is not that wake. ME7 in any ident counts the same way.
-        private bool mConnectIdentExcludesFirstWake;
-
+        // Programming wake only when this connect refused one standard session with 7F 10 12.
         public bool IsFirstWakeKWP2000()
         {
-            return !mConnectIdentExcludesFirstWake
-                && (Kwp1281ConnectInfo == null)
-                && (CommunicationKeyByte1 == 0x6F)
-                && (CommunicationKeyByte2 == KWP_2000_PROTOCOL_KEY_BYTE_2)
-                && ((CommunicationAddress == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS)
-                    || (CommunicationAddress == DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS));
+            return SelectsProgrammingWake(Kwp1281ConnectInfo != null, CommunicationKeyByte1, CommunicationKeyByte2, CommunicationAddress, mStandardSessionCode);
         }
 
-        internal static bool ConnectIdentExcludesFirstWake(byte option, string text)
+        // sessionCode is null when 10 81 got no reply, 0 when it was accepted, otherwise the negative response code.
+        public static bool SelectsProgrammingWake(bool hadKwp1281, byte keyByte1, byte keyByte2, byte address, byte? sessionCode)
         {
-            return (text != null)
-                && (text.IndexOf("M5.9", StringComparison.Ordinal) < 0)
-                && ((text.IndexOf("ME7", StringComparison.Ordinal) >= 0)
-                    || (option == (byte)KWP2000IdentificationOption.calibrationDate));
+            return !hadKwp1281
+                && (keyByte1 == 0x6F)
+                && (keyByte2 == KWP_2000_PROTOCOL_KEY_BYTE_2)
+                && ((address == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS)
+                    || (address == DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS))
+                && (sessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
         }
 
-        internal void NoteConnectIdent(byte option, string text)
+        internal void NoteStandardSession(byte? sessionCode)
         {
-            mConnectIdentExcludesFirstWake |= ConnectIdentExcludesFirstWake(option, text);
+            mStandardSessionCode = sessionCode;
         }
+
+        private byte? mStandardSessionCode;
 
 
         // The transfer wakes at 0x11, then 0x81, before any transfer request.
@@ -1283,9 +1279,8 @@ namespace Communication
                         //reset all of the communication state when we start trying to connect,
                         //this way we can respect the old settings when we start connecting
                         shouldReset = true;
-                        mSlowInitFellThroughToKwp2000Address = false;
-                        mConnectIdentExcludesFirstWake = false;
                         Kwp1281ConnectInfo = null;
+                        mStandardSessionCode = null;
                     }
                     else if (_ConnectionStatus == ConnectionStatusType.Connected)
                     {
@@ -2368,7 +2363,7 @@ namespace Communication
 
         // First byte of a 0xF6 ident block may have bit 7 set: extra ident is
         // available via block title 0x00. The character is the low 7 bits
-        // (0xB0 -> '0', so the displayed part number is 06A906032HN not °6A...).
+        // (0xB0 -> '0', so the displayed ident does not keep the high bit).
         private static byte Kwp1281IdentDisplayByte(byte curByte, int index)
         {
             if (index == 0)
@@ -2784,16 +2779,6 @@ namespace Communication
             }
         }
 
-        // Second 0x01 was still KWP1281 and 0x11 opened KWP2000. The connect bar baud
-        // requested once this is consumed. Cleared when a new attempt starts.
-        public bool ConsumeSlowInitFellThroughToKwp2000Address()
-        {
-            bool value = mSlowInitFellThroughToKwp2000Address;
-            mSlowInitFellThroughToKwp2000Address = false;
-            return value;
-        }
-        private bool mSlowInitFellThroughToKwp2000Address;
-
         // Second wake at 0x01 stayed KWP1281. Full Read uses that session.
         public bool IsHeldKWP1281Session { get; private set; }
 
@@ -2822,10 +2807,28 @@ namespace Communication
         public string Kwp1281ConnectInfo { get; private set; }
 
 
+        // Key bytes from one slow-init wake.
+        // A second wake uses the same address. Connect does not switch to 0x11.
+        public static bool SlowInitNeedsSecondWake(byte keyByte1, byte keyByte2)
+        {
+            return (keyByte1 == KWP_1281_PROTOCOL_KEY_BYTE_1) && (keyByte2 == KWP_1281_PROTOCOL_KEY_BYTE_2);
+        }
+
+        public static bool SlowInitHoldsKwp1281(byte address, byte keyByte1, byte keyByte2)
+        {
+            return (address == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS) && SlowInitNeedsSecondWake(keyByte1, keyByte2);
+        }
+
+        public static bool SlowInitAcceptsKwp2000(byte keyByte1, byte keyByte2)
+        {
+            return (keyByte2 != KWP_1281_PROTOCOL_KEY_BYTE_2)
+                && IsKeyByte1ValidKWP2000(keyByte1, false)
+                && IsKeyByte2ValidKWP2000(keyByte2, false);
+        }
+
         protected bool Connect_SlowInit()
         {
             bool slowInitSuccess = false;
-            bool fellThroughToKwp2000Address = false;
             byte keyByte1; byte keyByte2;
 
             DisplayStatusMessage("Starting slow init connection.", StatusMessageType.USER);
@@ -2849,8 +2852,7 @@ namespace Communication
                     + ", KWP2000 addr=0x" + DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS.ToString("X2") + ".", StatusMessageType.LOG);
                 if (mConnectAddress == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS)
                 {
-                    DisplayStatusMessage("Slow init: user address 0x01 - KWP1281-first path; app may retry at 0x"
-                        + DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS.ToString("X2") + " internally.", StatusMessageType.LOG);
+                    DisplayStatusMessage("Slow init: user address 0x01. A KWP1281 wake is followed by the same address again. The address is not changed to 0x11.", StatusMessageType.LOG);
                 }
                 else if (mConnectAddress == DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS)
                 {
@@ -2875,7 +2877,7 @@ namespace Communication
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
                     //did the slow init result in a KWP1281 session?
-                    if((keyByte1 == KWP_1281_PROTOCOL_KEY_BYTE_1) && (keyByte2 == KWP_1281_PROTOCOL_KEY_BYTE_2))
+                    if (SlowInitNeedsSecondWake(keyByte1, keyByte2))
                     {
                         DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
                         KWP1281RunShortSession();
@@ -2910,7 +2912,7 @@ namespace Communication
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
                     //did the second slow init result in another KWP1281 session?
-                    if((mConnectAddress == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS) && (keyByte1 == KWP_1281_PROTOCOL_KEY_BYTE_1) && (keyByte2 == KWP_1281_PROTOCOL_KEY_BYTE_2))
+                    if (SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2))
                     {
                         // The second wake did not become KWP2000. Hold this session for the calibration and 24C02 reads.
                         // Do not end it, and do not try 0x11.
@@ -2953,9 +2955,7 @@ namespace Communication
                     slowInitSuccess = false;
 
                     //did the slow init result in something other than a KWP1281 session?
-                    if(keyByte2 != KWP_1281_PROTOCOL_KEY_BYTE_2)//EDC15 sends a strange key byte 2 for KWP2000 fast init it seems
-                    {
-                        if (IsKeyByte1ValidKWP2000(keyByte1, false) && IsKeyByte2ValidKWP2000(keyByte2, false))
+                    if (SlowInitAcceptsKwp2000(keyByte1, keyByte2))
                         {
 #if SEND_START_COMM_AFTER_SLOW_INIT
                             {
@@ -2981,17 +2981,14 @@ namespace Communication
 #else
                             {
                                 slowInitSuccess = true;
-                                // Set before Connected. The status event is what consumes the flag.
-                                mSlowInitFellThroughToKwp2000Address = fellThroughToKwp2000Address;
                                 ConnectionStatus = ConnectionStatusType.Connected;
                             }
 #endif
                         }
-                        else
+                        else if (keyByte2 != KWP_1281_PROTOCOL_KEY_BYTE_2)
                         {
                             DisplayStatusMessage("Invalid KWP2000 key bytes: 0x" + keyByte1.ToString("X2") + " 0x" + keyByte2.ToString("X2"), StatusMessageType.LOG);
                         }
-                    }
                 }
 
                 if(slowInitSuccess && ((keyByte2 != KWP_1281_PROTOCOL_KEY_BYTE_2) && (keyByte2 != KWP_2000_PROTOCOL_KEY_BYTE_2)))

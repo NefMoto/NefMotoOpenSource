@@ -105,7 +105,7 @@ Not saved (reset when you restart the app):
 
 **In the car:** ignition on as required by the car; engine usually off for programming. Expect cluster traffic on K-line. Prefer slow init. Patience on retries.
 
-On older ME7.1, slow init at `0x01` answers KWP1281 twice. Connect then uses `0x11` and requests the baud on the connect bar (124800 on a fresh install). That opens a programming session, so **Read DTCs** stays off until an ignition cycle. The status line is `Switching to 124800 baud.` A second `0x01` that is already KWP2000 stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same when calibration ident `1A 9B` does not contain `M5.9` ([M5.9.2](../M5.9.2.md)). Leave the baud box at 10400 and that `0x11` connect stays at 10400 too.
+On a handoff image with the engine running, slow init at `0x01` answers KWP1281 twice. Connect holds that session. It does not try `0x11` and it does not change baud. Read DTCs uses the KWP1281 block titles. To reach KWP2000, set the slow address to `0x11` or use fast init. With the engine stopped, the second `0x01` is already KWP2000 and stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same. Both of those KWP2000 connects are the ME7 writer. They log the same key bytes as the M5.9.2 programming wake. The speed-byte writer is only a refused `10 81` ([M5.9.2](../M5.9.2.md)).
 
 **On the bench:** direct K-line to the ECU, stable ground and +12 V, adapter in dumb mode.
 
@@ -120,6 +120,8 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 ## After you connect
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. `-o` writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
+
+On an M5.9.2 programming wake, `ecuflash kwp info` follows the refused `10 81` with a stop-session and a timing change. That has left the ECU silent. Use the connect status line instead ([M5.9.2](../M5.9.2.md)).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 
