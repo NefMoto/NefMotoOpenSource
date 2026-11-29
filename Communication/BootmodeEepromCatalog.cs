@@ -25,8 +25,10 @@ namespace Communication
 {
     /// <summary>
     /// Chip-select labels and EEPROM parts from C167BootTool. Each part has one
-    /// size. The driver type code does not fix that size: 95040 and 95P08 share
-    /// type 1. Peripheral is chosen separately. ME7.1 and ME7.5 share P4.7.
+    /// size. 95040 and 95P08 are type 1: one address byte, with A8, A9, and A10
+    /// in the opcode. 95P08 uses A8 and A9. 95080, 95160, and 95320 are type 0,
+    /// a 16-bit address. Peripheral is chosen separately.
+    /// ME7.1 and ME7.5 share P4.7.
     /// </summary>
     public static class BootmodeEepromCatalog
     {
