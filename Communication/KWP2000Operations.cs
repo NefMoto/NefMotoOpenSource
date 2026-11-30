@@ -268,9 +268,8 @@ namespace Communication
                 #region PreNegotiateSecurityForProgrammingSession
                 else if (mState == State.PreNegotiateSecurityForProgrammingSession)
                 {
-                    // CH, HL, and NL reject this login (GeneralReject or ServiceNotSupported).
-                    // It does not count. DQ accepts it. A timeout still fails the operation.
-                    success = action.CompletedWithoutCommunicationError;
+                    // A refused login whose reply arrived does not count. A timeout still fails the operation.
+                    success = PreSessionLoginContinues(action.CompletedWithoutCommunicationError);
                 }
                 #endregion
                 #region NegotiateTiming SwitchToDefaultTimingForProgrammingSession
@@ -340,8 +339,13 @@ namespace Communication
             EnableAutoNegotiateSecurity(securitySettings);
         }
 
-        // RequestUpload is served after a development session opened from the default
-        // session. The programming-session kernel answers a later 0x86 with NoProgram.
+        // Connect, from the address-table scan:
+        // handoff: 0x01 is KWP1281, then the same address again is KWP2000 when engine speed is 0. 0x11 is KWP2000 on the first wake.
+        // direct: 0x01 is already KWP2000. There is no 0x11 entry.
+        // held: the second wake at 0x01 is still KWP1281. No third wake at 0x11.
+        // Session forks below follow the reply. The scan did not find a per-image session name.
+        // RequestUpload is probed after a development session opened from the default session.
+        // The programming kernel answers a later 0x86 with NoProgram.
         protected void EnableFlashUploadSession(IEnumerable<uint> baudRates, SecurityAccessAction.SecurityAccessSettings securitySettings)
         {
             mSecurityAfterDevelopmentSession = true;
@@ -463,13 +467,18 @@ namespace Communication
             CommInterface.DisplayStatusMessage(message, StatusMessageType.USER);
         }
 
-        // The development session did not become current. Other ECUs still read in the
-        // programming session, which has to be opened from here rather than from the kernel.
+        // Upload fallback is still available and the desired session is still development.
+        private bool CanLeaveDevelopment()
+        {
+            return mUploadFallsBackToProgramming
+                && (mDesiredDiagnosticSessionType == KWP2000DiagnosticSessionType.DevelopmentSession);
+        }
+
+        // The development session did not become current. The read opens programming from here.
         private bool LeaveDevelopmentSessionForProgramming(bool completedWithoutCommunicationError)
         {
-            if (!mUploadFallsBackToProgramming
+            if (!CanLeaveDevelopment()
                 || !completedWithoutCommunicationError
-                || (mDesiredDiagnosticSessionType != KWP2000DiagnosticSessionType.DevelopmentSession)
                 || (KWP2000CommInterface.CurrentDiagnosticSessionType == KWP2000DiagnosticSessionType.DevelopmentSession))
             {
                 return false;
@@ -484,8 +493,7 @@ namespace Communication
         // reject (0x10) means the flash handler ran, so the kernel is not opened.
         protected bool FallBackToProgrammingSessionForUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result result)
         {
-            if (!mUploadFallsBackToProgramming
-                || (mDesiredDiagnosticSessionType != KWP2000DiagnosticSessionType.DevelopmentSession))
+            if (!CanLeaveDevelopment())
             {
                 return false;
             }
@@ -503,24 +511,13 @@ namespace Communication
             return true;
         }
 
-        // The upload fallback is still available and the desired session is still development.
-        protected bool MayOpenProgrammingSessionForChecksum
-        {
-            get
-            {
-                return mUploadFallsBackToProgramming
-                    && (mDesiredDiagnosticSessionType == KWP2000DiagnosticSessionType.DevelopmentSession);
-            }
-        }
-
         // The login inside 0x86 was refused. Stay there and still send RequestUpload.
         // 0x11, 0x90, or 0x33 from that probe opens programming once. 0x10 does not.
         private bool LeaveDevelopmentSessionAfterSecurityRefusal(bool success, bool completedWithoutCommunicationError)
         {
             if (success
-                || !mUploadFallsBackToProgramming
-                || !completedWithoutCommunicationError
-                || (mDesiredDiagnosticSessionType != KWP2000DiagnosticSessionType.DevelopmentSession))
+                || !CanLeaveDevelopment()
+                || !completedWithoutCommunicationError)
             {
                 return false;
             }
@@ -547,6 +544,11 @@ namespace Communication
         private IEnumerable<uint> mDesiredBaudRates;
         private KWP2000DiagnosticSessionType mDesiredDiagnosticSessionType;
 
+        protected KWP2000DiagnosticSessionType DesiredDiagnosticSession
+        {
+            get { return mDesiredDiagnosticSessionType; }
+        }
+
         private bool mShouldAutoNegotiateTiming;
         private NegotiateTimingParameters.NegotiationTarget mTimingTarget;
 
@@ -557,19 +559,29 @@ namespace Communication
 
         private CommunicationAction mMyLastStartedAction;
         private bool mAwaitingUserPrompt;
-    };
 
-    // Issue #127. After slow init falls through to 0x11, request the connect-bar baud
-    // before tester present sits at 10400. No precondition dialog.
-    public class SlowInitFallbackBaudOperation : KWP2000Operation
-    {
-        public SlowInitFallbackBaudOperation(KWP2000Interface commInterface, IEnumerable<uint> baudRates)
-            : base(commInterface)
+        // No reply before erase asks, and nothing is erased until the answer.
+        // A reply, including a checksum NRC, is a different path. An already-erased sector is too.
+        public static bool ChecksumNoReplyAsksBeforeErase(bool completedWithoutCommunicationError, bool sectorWasErased)
         {
-            SkipProgrammingSessionPreconditions();
-            EnableAutoStartDiagnosticSession(KWP2000DiagnosticSessionType.ProgrammingSession, baudRates);
+            return !completedWithoutCommunicationError && !sectorWasErased;
         }
-    }
+
+        // Pre-session security. A reply that arrived continues the session script. A timeout fails it.
+        public static bool PreSessionLoginContinues(bool completedWithoutCommunicationError)
+        {
+            return completedWithoutCommunicationError;
+        }
+
+        public const KWP2000DiagnosticSessionType DtcSessionType = KWP2000DiagnosticSessionType.StandardSession;
+        public const byte DtcReadServiceId = (byte)KWP2000ServiceID.ReadDiagnosticTroubleCodesByStatus;
+
+        // DTC stays off while the current session is programming.
+        public static bool DtcAllowed(KWP2000DiagnosticSessionType currentSession)
+        {
+            return currentSession != KWP2000DiagnosticSessionType.ProgrammingSession;
+        }
+    };
 
     public abstract class KWP2000SequencialOperation : KWP2000Operation
     {
@@ -627,9 +639,9 @@ namespace Communication
 
         protected override void OnActionCompleted(CommunicationAction action, bool success)
         {
-            if (!success && action.CompletedWithoutCommunicationError && (action is SecurityAccessAction))
+            if (!success && (action is SecurityAccessAction) && PreSessionLoginContinues(action.CompletedWithoutCommunicationError))
             {
-                // CH rejects the login before a session. The read still has to run.
+                // A refused login whose reply arrived still runs the read. A timeout does not.
                 success = true;
             }
 
@@ -673,8 +685,8 @@ namespace Communication
     };
 
     /// <summary>
-    /// Reads the 95040 through the KWP mirror at 0x600000, one page per request. ME7.1.1 refuses
-    /// pages 3-4 (SKC, cluster code) with 7F 23 12 and keeps the session; the read goes on and then
+    /// Reads the 95040 through the KWP mirror at 0x600000, one page per request. Some images refuse
+    /// pages 3-4 (SKC, cluster code) with 7F 23 12 and keep the session; the read goes on and then
     /// fills refused pages from the RAM shadow. Pages still missing stay FF.
     /// </summary>
     public class ReadEntireSerialEEPROMOperation : KWP2000Operation
@@ -1176,7 +1188,7 @@ namespace Communication
     }
 
     // Layout probe accepted RequestUpload -> 2-byte upload+exit, then three matching 0xC5.
-    // Otherwise checksums only (ME7.1.1 NoProgram). A failed RequestUpload falls through too.
+    // Otherwise checksums only. A failed RequestUpload falls through too.
     internal class ProgrammingFlagCloser
     {
         private const int ChecksumCount = 3;
@@ -1640,8 +1652,7 @@ namespace Communication
                 {
                     switch (ValidateFlashChecksumAction.ChecksumReadStepFor(
                         KWP2000CommInterface.CurrentDiagnosticSessionType,
-                        checksum.ChecksumResponseCode,
-                        MayOpenProgrammingSessionForChecksum))
+                        checksum.ChecksumResponseCode))
                     {
                         case ValidateFlashChecksumAction.ChecksumReadStep.ContinueUploadInDevelopment:
                         {
@@ -2604,9 +2615,9 @@ namespace Communication
                                 success = true;
                             }
                         }
-                        else if (!mCurrentBlock.mWasErased)
+                        else if (ChecksumNoReplyAsksBeforeErase(action.CompletedWithoutCommunicationError, mCurrentBlock.mWasErased))
                         {
-                            // No reply (ME7.1.1 #149 hang). Do not erase until the user accepts a full write.
+                            // No reply. Do not erase until the user accepts a full write.
                             mState = FlashingState.CheckIfFlashRequired;
                             CommInterface.DisplayStatusMessage("Flash checksum got no reply. The checksum is not used. Nothing is erased yet.", StatusMessageType.USER);
                             AskChecksumUnavailableWritePrompt(action);
@@ -3007,7 +3018,7 @@ namespace Communication
                     var validationResult = ((ValidateStartAndEndAddressesWithRequestUploadDownloadAction)action).ValidationResult;
                     if (LayoutValidationText.ContinueWriteWithoutLayoutValidation(KWP2000CommInterface.CurrentDiagnosticSessionType, validationResult))
                     {
-                        // Layout upload is off. Sector 0xC5 may still answer (ME7.1.1).
+                        // Layout upload is off. Sector 0xC5 may still answer.
                         CommInterface.DisplayStatusMessage("RequestUpload is not served in the programming session. Sector checksums will still be tried. Nothing is erased yet.", StatusMessageType.USER);
                         AskContinueWriteWithoutLayoutValidationPrompt(action);
                         return;
@@ -3928,19 +3939,65 @@ namespace Communication
         private byte[] mIdentOptionsInScalingTable;
     };
 
+    // One 10 81, no baud byte and no retry. The refusal code is stored. Silence leaves it unset.
+    sealed class StandardSessionProbeAction : KWP2000Action
+    {
+        public StandardSessionProbeAction(KWP2000Interface commInterface) : base(commInterface) {}
+
+        public override bool Start()
+        {
+            bool started = base.Start();
+            if (started)
+            {
+                SendMessage((byte)KWP2000ServiceID.StartDiagnosticSession, 0, new byte[] { (byte)KWP2000DiagnosticSessionType.StandardSession });
+            }
+
+            return started;
+        }
+
+        protected override bool MessageHandler(KWP2000Interface commInterface, KWP2000Message message)
+        {
+            byte? code = SessionCode(message);
+            if (code == null)
+            {
+                return base.MessageHandler(commInterface, message);
+            }
+
+            KWP2000CommInterface.NoteStandardSession(code);
+            ActionCompleted(true);
+            return true;
+        }
+
+        static byte? SessionCode(KWP2000Message message)
+        {
+            if (message.mServiceID == (byte)KWP2000ServiceID.StartDiagnosticSessionPositiveResponse)
+            {
+                return 0;
+            }
+
+            if ((message.mServiceID == (byte)KWP2000ServiceID.NegativeResponse) && (message.DataLength >= 2) && (message.mData[0] == (byte)KWP2000ServiceID.StartDiagnosticSession))
+            {
+                return message.mData[1];
+            }
+
+            return null;
+        }
+    }
+
     // Part-number ident in the session and baud connect left. A refused option is skipped.
     public class ReadConnectIdentOperation : KWP2000SequencialOperation
     {
         public ReadConnectIdentOperation(KWP2000Interface commInterface)
             : base(commInterface)
         {
-            mActionArray = new KWP2000IdentificationOption[]
+            var idents = new KWP2000IdentificationOption[]
             {
                 KWP2000IdentificationOption.vehicleManufacturerSparePartNumber,
                 KWP2000IdentificationOption.vehicleManufacturerECUSoftwareNumber,
                 KWP2000IdentificationOption.systemSupplierECUSoftwareNumber,
                 KWP2000IdentificationOption.calibrationDate,
-            }.Select(option => (KWP2000Action)new ReadECUIdentificationAction(commInterface, (byte)option)).ToArray();
+            }.Select(option => (KWP2000Action)new ReadECUIdentificationAction(commInterface, (byte)option));
+            mActionArray = new KWP2000Action[] { new StandardSessionProbeAction(commInterface) }.Concat(idents).ToArray();
         }
 
         public static string IdentText(byte[] data)
@@ -3955,7 +4012,6 @@ namespace Communication
 
             if (text.Length > 0)
             {
-                KWP2000CommInterface.NoteConnectIdent(identAction.IdentificationOption, text);
                 var name = DescriptionAttributeConverterLogic.GetDescriptionAttribute((KWP2000IdentificationOption)identAction.IdentificationOption);
                 CommInterface.DisplayStatusMessage("ECU " + name + ": " + text, StatusMessageType.USER);
 
@@ -3974,7 +4030,7 @@ namespace Communication
         public ReadDiagnosticTroubleCodesOperation(KWP2000Interface commInterface, IEnumerable<uint> baudRates)
             : base(commInterface)
         {
-            EnableAutoStartDiagnosticSession(KWP2000DiagnosticSessionType.StandardSession, baudRates);
+            EnableAutoStartDiagnosticSession(DtcSessionType, baudRates);
             EnableAutoNegotiateTiming(NegotiateTimingParameters.NegotiationTarget.Limits);
 
             mDTCAction = new ReadDiagnosticTroubleCodesByStatusAction(commInterface, 0x00, 0x0000);

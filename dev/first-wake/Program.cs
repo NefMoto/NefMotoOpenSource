@@ -46,6 +46,9 @@ namespace FirstWakeProbe
             bool slowInit = false;
             bool readDtcs = false;
             bool readEeprom = false;
+            bool identOnly = false;
+            bool addressWasSet = false;
+            int? usbIndex = null;
             byte[]? instead = null;
             System.Collections.Generic.List<byte[]>? thenChain = null;
             uint insteadBaud = 0;
@@ -140,6 +143,7 @@ namespace FirstWakeProbe
                         return 2;
                     }
 
+                    addressWasSet = true;
                     i++;
                     continue;
                 }
@@ -212,6 +216,25 @@ namespace FirstWakeProbe
                     continue;
                 }
 
+                if (arg == "ident")
+                {
+                    identOnly = true;
+                    continue;
+                }
+
+                if (arg == "usb")
+                {
+                    if (((i + 1) >= args.Length) || !int.TryParse(args[i + 1], out int usb) || (usb < 0))
+                    {
+                        Log("Usage: FirstWakeProbe ident usb <index>");
+                        return 2;
+                    }
+
+                    i++;
+                    usbIndex = usb;
+                    continue;
+                }
+
                 if (arg == "connect")
                 {
                     connectOnly = true;
@@ -223,6 +246,8 @@ namespace FirstWakeProbe
                             Log("Usage: FirstWakeProbe connect <address hex>");
                             return 2;
                         }
+
+                        addressWasSet = true;
                     }
 
                     continue;
@@ -241,6 +266,17 @@ namespace FirstWakeProbe
             {
                 slowInit = true;
                 connectAddress = KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS;
+            }
+
+            if (identOnly && connectOnly)
+            {
+                Log("ident and connect are separate requests.");
+                return 2;
+            }
+
+            if (identOnly && !addressWasSet)
+            {
+                connectAddress = KWP2000Interface.DEFAULT_ECU_FASTINIT_KWP2000_PHYSICAL_ADDRESS;
             }
 
             bool rateTest = (speed == FirstWakeFlashCodec.FastSpeed) || (speed == FirstWakeFlashCodec.TopSpeed) || (speed == 0x64);
@@ -317,34 +353,14 @@ namespace FirstWakeProbe
                 return SweepSpeedBytes(sweepFrom);
             }
 
-            DeviceInfo? chosen = null;
-            foreach (DeviceInfo info in DeviceManager.EnumerateAllDevices())
-            {
-                if (info.Type != DeviceType.FTDI)
-                {
-                    continue;
-                }
-
-                if (string.Equals(info.SerialNumber, CableSerial, StringComparison.OrdinalIgnoreCase))
-                {
-                    chosen = info;
-                    break;
-                }
-
-                if (chosen == null)
-                {
-                    chosen = info;
-                }
-            }
-
+            DeviceInfo? chosen = usbIndex.HasValue ? ChooseUsb(usbIndex.Value) : ChooseFtdi();
             if (chosen == null)
             {
-                Log("No FTDI device.");
                 return Report(FirstWakeProbeResult.WakeFail);
             }
 
             string initName = slowInit ? "Slow" : "Fast";
-            Log("Opening FTDI " + chosen.SerialNumber + " (" + chosen.Description + "). " + initName + " init address 0x" + connectAddress.ToString("X2") + ".");
+            Log("Opening " + chosen.Type + " " + chosen.SerialNumber + " (" + chosen.Description + "). " + initName + " init address 0x" + connectAddress.ToString("X2") + ".");
 
             var kwp = new KWP2000Interface(LogStatus);
             using var connected = new ManualResetEvent(false);
@@ -394,6 +410,11 @@ namespace FirstWakeProbe
                 Console.Out.WriteLine("result connected");
                 Console.Out.WriteLine("speed-byte not-sent");
                 return 0;
+            }
+
+            if (identOnly)
+            {
+                return ReadConnectIdents(kwp, terminated);
             }
 
             if (readDtcs)
@@ -522,6 +543,124 @@ namespace FirstWakeProbe
                 return (result == FirstWakeProbeResult.WakeFail) ? 1 : 0;
             }
 
+            return Report(result);
+        }
+
+        static readonly System.Collections.Generic.List<string> IdentLines = new System.Collections.Generic.List<string>();
+
+        static DeviceInfo? ChooseFtdi()
+        {
+            DeviceInfo? chosen = null;
+            foreach (DeviceInfo info in DeviceManager.EnumerateAllDevices())
+            {
+                if (info.Type != DeviceType.FTDI)
+                {
+                    continue;
+                }
+
+                if (string.Equals(info.SerialNumber, CableSerial, StringComparison.OrdinalIgnoreCase))
+                {
+                    return info;
+                }
+
+                if (chosen == null)
+                {
+                    chosen = info;
+                }
+            }
+
+            if (chosen == null)
+            {
+                Log("No FTDI device.");
+            }
+
+            return chosen;
+        }
+
+        static DeviceInfo? ChooseUsb(int index)
+        {
+            var devices = new System.Collections.Generic.List<DeviceInfo>();
+            foreach (DeviceInfo info in DeviceManager.EnumerateAllDevices())
+            {
+                if ((info.Type == DeviceType.FTDI) || (info.Type == DeviceType.CH340))
+                {
+                    devices.Add(info);
+                }
+            }
+
+            if ((index < 0) || (index >= devices.Count))
+            {
+                Log("USB index is not in the list.");
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    Log(i + "  " + devices[i].Type + "  " + devices[i].Description + "  " + devices[i].SerialNumber);
+                }
+
+                return null;
+            }
+
+            return devices[index];
+        }
+
+        // Same ident read the window runs after connect. A first wake continues into one 0x14 and stops before erase.
+        static int ReadConnectIdents(KWP2000Interface kwp, ManualResetEvent terminated)
+        {
+            IdentLines.Clear();
+            using var done = new ManualResetEvent(false);
+            var operation = new ReadConnectIdentOperation(kwp);
+            operation.CompletedOperationEvent += (op, success) => done.Set();
+            operation.Start();
+            if (!done.WaitOne(TimeSpan.FromSeconds(20)))
+            {
+                Log("Connect ident timed out. No speed byte was sent.");
+                Release(kwp, terminated);
+                Console.Out.WriteLine("result ident-fail");
+                Console.Out.WriteLine("speed-byte not-sent");
+                return 1;
+            }
+
+            bool firstWake = kwp.IsFirstWakeKWP2000();
+            Console.Out.WriteLine("result ident");
+            Console.Out.WriteLine("keys " + kwp.CommunicationKeyByte1.ToString("X2") + " " + kwp.CommunicationKeyByte2.ToString("X2"));
+            foreach (string line in IdentLines)
+            {
+                Console.Out.WriteLine(line);
+            }
+
+            Console.Out.WriteLine(firstWake ? "first-wake yes" : "first-wake no");
+            if (!firstWake)
+            {
+                Release(kwp, terminated);
+                Console.Out.WriteLine("speed-byte not-sent");
+                return 0;
+            }
+
+            Log("First wake. One speed byte 0x14. Erase does not start.");
+            var probe = FirstWakeFlashOperation.CreateProbe(kwp);
+            using var probeDone = new ManualResetEvent(false);
+            probe.CompletedOperationEvent += (op, success) => probeDone.Set();
+            probe.Start();
+            FirstWakeProbeResult result;
+            if (!probeDone.WaitOne(TimeSpan.FromSeconds(90)))
+            {
+                Log("Probe timed out.");
+                result = (probe.ProbeResult == FirstWakeProbeResult.None) ? FirstWakeProbeResult.WakeFail : probe.ProbeResult;
+            }
+            else
+            {
+                result = probe.ProbeResult;
+                if (result == FirstWakeProbeResult.None)
+                {
+                    result = FirstWakeProbeResult.WakeFail;
+                }
+
+                if (!string.IsNullOrEmpty(probe.ResultText))
+                {
+                    Log(probe.ResultText);
+                }
+            }
+
+            Release(kwp, terminated);
             return Report(result);
         }
 
@@ -841,6 +980,11 @@ namespace FirstWakeProbe
 
         static void LogStatus(string message, Shared.StatusMessageType messageType)
         {
+            if (message.StartsWith("ECU ", StringComparison.Ordinal))
+            {
+                IdentLines.Add(message);
+            }
+
             Log(message);
         }
 

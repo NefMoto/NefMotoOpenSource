@@ -80,11 +80,7 @@ namespace ECUFlasher
                 return;
             }
 
-            if (KWP2000CommInterface.ConsumeSlowInitFellThroughToKwp2000Address())
-            {
-                RunOnUi(StartSlowInitFallbackBaud);
-            }
-            else if (KWP2000CommInterface.Kwp1281ConnectInfo == null)
+            if (KWP2000CommInterface.Kwp1281ConnectInfo == null)
             {
                 RunOnUi(StartConnectIdentRead);
             }
@@ -101,41 +97,6 @@ namespace ECUFlasher
             {
                 action();
             }
-        }
-
-        // A session opened at 0x11 asks for the connect-bar baud. At 10400 there
-        // is no faster rate to ask for.
-        private void StartSlowInitFallbackBaud()
-        {
-            if ((App == null) || !KWP2000CommInterface.IsConnected() || App.OperationInProgress)
-            {
-                return;
-            }
-
-            var rates = (DesiredBaudRates != null) ? new List<uint>(DesiredBaudRates) : null;
-            uint baud = ((rates != null) && (rates.Count > 0)) ? rates[0] : (uint)KWP2000BaudRates.BAUD_10400;
-            if (baud <= (uint)KWP2000BaudRates.BAUD_10400)
-            {
-                KWP2000CommInterface.DisplayStatusMessage("Baud stays at 10400 until a read or write.", StatusMessageType.USER);
-                return;
-            }
-
-            KWP2000CommInterface.DisplayStatusMessage("Switching to " + baud + " baud.", StatusMessageType.USER);
-            CopySecuritySettingsToInterface();
-
-            App.OperationInProgress = true;
-            App.PercentOperationComplete = -1.0f;
-
-            var operation = new SlowInitFallbackBaudOperation(KWP2000CommInterface, rates);
-            App.CurrentOperation = operation;
-            operation.CompletedOperationEvent += SlowInitFallbackBaudCompleted;
-            operation.Start();
-        }
-
-        private void SlowInitFallbackBaudCompleted(Operation operation, bool success)
-        {
-            operation.CompletedOperationEvent -= SlowInitFallbackBaudCompleted;
-            FinishConnectOperation(operation, success ? null : "Switching baud did not finish.", StatusMessageType.USER);
         }
 
         // No KWP1281 ident on this connect: ask for the part-number ident fields.

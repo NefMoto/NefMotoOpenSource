@@ -320,7 +320,7 @@ namespace ECUFlasher
             }
 
             KWP2000Interface kwp = App.CommInterface as KWP2000Interface;
-            if ((kwp != null) && (kwp.CurrentDiagnosticSessionType == KWP2000DiagnosticSessionType.ProgrammingSession))
+            if ((kwp != null) && !KWP2000Operation.DtcAllowed(kwp.CurrentDiagnosticSessionType))
             {
                 reasonsDisabled.Add("ECU is in a programming session. Turn the ignition off first.");
                 result = false;

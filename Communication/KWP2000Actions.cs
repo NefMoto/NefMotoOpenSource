@@ -1297,9 +1297,8 @@ namespace Communication
         // The read's checksum-failure branch.
         // 0x12 means this handler has no checksum local id.
         // 0x22 in the development session stays there. A diff read and a full read upload every sector.
-        // mayOpenProgramming does not open programming for that reply.
         // 0x22 in the programming session means the kernel was asked and refused.
-        public static ChecksumReadStep ChecksumReadStepFor(KWP2000DiagnosticSessionType session, byte nrc, bool mayOpenProgramming)
+        public static ChecksumReadStep ChecksumReadStepFor(KWP2000DiagnosticSessionType session, byte nrc)
         {
             switch ((KWP2000ResponseCode)nrc)
             {
@@ -1394,39 +1393,30 @@ namespace Communication
                                 break;
                             }
                             case KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat:
+                            case KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError:
                             {
-                                RoutineUnavailable = true;
-                                DisplayStatusMessage("ECU reports sub function not supported or invalid format while attempting to validate checksum.", StatusMessageType.USER);
+                                ChecksumReadStep step = ChecksumReadStepFor(
+                                    KWP2000CommInterface.CurrentDiagnosticSessionType,
+                                    message.mData[1]);
+                                if (((KWP2000ResponseCode)message.mData[1] == KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError)
+                                    && (step == ChecksumReadStep.ContinueWithoutChecksum))
+                                {
+                                    break;
+                                }
+
+                                RoutineUnavailable = step == ChecksumReadStep.UnavailablePrompt;
+                                if ((KWP2000ResponseCode)message.mData[1] == KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)
+                                {
+                                    DisplayStatusMessage("ECU reports sub function not supported or invalid format while attempting to validate checksum.", StatusMessageType.USER);
+                                }
+                                else if (step == ChecksumReadStep.UnavailablePrompt)
+                                {
+                                    DisplayStatusMessage("ECU reports the flash checksum routine is not available in this session.", StatusMessageType.USER);
+                                }
 
                                 ActionCompleted(false);
 
                                 handled = true;
-                                break;
-                            }
-                            case KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError:
-                            {
-                                switch (KWP2000CommInterface.CurrentDiagnosticSessionType)
-                                {
-                                    case KWP2000DiagnosticSessionType.ProgrammingSession:
-                                    {
-                                        // Programming session routine 0x31 does not accept local id 0xC5, and answers 0x22.
-                                        RoutineUnavailable = true;
-                                        DisplayStatusMessage("ECU reports the flash checksum routine is not available in this session.", StatusMessageType.USER);
-
-                                        ActionCompleted(false);
-
-                                        handled = true;
-                                        break;
-                                    }
-                                    case KWP2000DiagnosticSessionType.DevelopmentSession:
-                                    {
-                                        ActionCompleted(false);
-
-                                        handled = true;
-                                        break;
-                                    }
-                                }
-
                                 break;
                             }
                             case KWP2000ResponseCode.SecurityAccessDenied_SecurityAccessRequested:
@@ -4029,7 +4019,7 @@ namespace Communication
                 messageData[0] = mStatus;
                 messageData[1] = (byte)(mGroup >> 8);
                 messageData[2] = (byte)(mGroup & 0xFF);
-                SendMessage((byte)KWP2000ServiceID.ReadDiagnosticTroubleCodesByStatus, messageData);
+                SendMessage(KWP2000Operation.DtcReadServiceId, messageData);
 
                 started = true;
             }

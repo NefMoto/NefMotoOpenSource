@@ -20,7 +20,7 @@ M5.9.2 does not use Boot Mode. This screen is the C167 bootstrap loader. M5.9.2 
 
 Use **KWP2000**. Pin 43 selects which session the ECU answers.
 
-- **Full Write** needs pin 43 at +12 V. It sends the loaded file on the first KWP2000 wake.
+- **Full Write** needs pin 43 at +12 V. It sends the loaded file only after `10 81` is refused with `7F 10 12`. The same key bytes on an ME7 stay on the ME7 writer.
 - **Full Read** needs pin 43 off +12 V. The held KWP1281 session copies `0x0000`-`0xBFFF` (49152 bytes). That is the calibration, not the whole flash.
 - **Read EEPROM** uses that same read session and copies the 24C02. Pin 43 stays off +12 V.
 
@@ -29,7 +29,7 @@ Use **KWP2000**. Pin 43 selects which session the ECU answers.
 Pin 43 stays at +12 V for the whole attempt. Set it before you apply power.
 
 - Protocol **KWP2000**, connection method **Fast Init**. The connect-bar baud selects the speed byte.
-- Connect. A good connect says `OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.`
+- Connect. A programming-wake connect says `OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.` That line is the `7F 10 12` reply, not the key bytes by themselves.
 - **Full Write** sends the loaded file. Let it run. Tester present is not sent, and the app does not close this session on its own.
 - **Read DTCs** and **Clear DTCs** need the read session, pin 43 off +12 V. They are blocked on the programming wake.
 
