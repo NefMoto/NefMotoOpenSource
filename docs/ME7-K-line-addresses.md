@@ -30,7 +30,7 @@ Two table shapes:
 - `0x01` is KWP1281 (keys `01 8A`) and `0x11` is KWP2000 (keys `EF 8F`). `0x33` is the OBD entry, also gated by a coding word.
 - `0x01` is KWP2000 directly. There is no `0x11` entry.
 
-Logged KWP2000 keys are `6F` `0F` on ME7 and on the M5.9.2 programming wake. Calibration-string detection is fragile. The programming-wake reply is a different string from the calibration block in the flash file. Some ME7 replies contain no family name. The same engine text appears on ME7 and on M5.9.2. After a KWP2000 connect that did not pass through KWP1281, one `10 81` is sent with no baud byte. The ME7 writer stays unless the reply is `7F 10 12` ([M5.9.2](M5.9.2.md)).
+Logged KWP2000 keys are `6F` `0F` on ME7 and on the M5.9.2 OTP boot. Calibration-string detection is fragile. The calibration block in the flash file is not an OTP ident. Some ME7 replies contain no family name. The same engine text appears on ME7 and on M5.9.2. After a KWP2000 connect that did not pass through KWP1281, one `10 81` is sent with no baud byte. The ME7 writer stays unless the reply is `7F 10 12` ([M5.9.2](M5.9.2.md)).
 
 In the shape catalog, `slow_01` value `first-wake` on a direct image means this table answered KWP2000 on the first init. That is the ME7 writer, not the speed-byte writer.
 

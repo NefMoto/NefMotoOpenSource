@@ -29,9 +29,9 @@ Use **KWP2000**. Pin 43 selects which session the ECU answers.
 Pin 43 stays at +12 V for the whole attempt. Set it before you apply power.
 
 - Protocol **KWP2000**, connection method **Fast Init**. The connect-bar baud selects the speed byte.
-- Connect. A programming-wake connect says `OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.` That line is the `7F 10 12` reply, not the key bytes by themselves.
+- Connect. An OTP-boot connect says `OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.` That line is the `7F 10 12` reply, not the key bytes by themselves.
 - **Full Write** sends the loaded file. Let it run. Tester present is not sent, and the app does not close this session on its own.
-- **Read DTCs** and **Clear DTCs** need the read session, pin 43 off +12 V. They are blocked on the programming wake.
+- **Read DTCs** and **Clear DTCs** need the read session, pin 43 off +12 V. They are blocked on the OTP boot.
 
 ### If the write fails
 
@@ -63,7 +63,7 @@ If the loader core is already running (`0xAA`), the app uploads the flash driver
 
 Default **57600**. Try **38400** if 57600 fails (especially CH340).
 
-M5.9.2 does not use this loader. The programming wake is pin 43 at +12 V for a write, and off +12 V for a read ([M5.9.2](#m592)).
+M5.9.2 does not use this loader. The OTP boot is pin 43 at +12 V for a write, and off +12 V for a read ([M5.9.2](#m592)).
 
 9600 and 19200 can fail non-deterministically on CH340 (wrong ACKs, NAK, readback errors). Likely USB latency, buffering, jitter, or voltage — not baud error. Prefer FTDI at those lower rates. [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 

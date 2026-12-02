@@ -68,7 +68,7 @@ Confirmation requires: valid file and layout (BT vs BB must match the chip), eng
 
 ![ME7.5 pin 121 on the small connector](../images/me7.5-pin-121.svg)
 
-**M5.9.2:** pin 43 is the programming wake. Hold it at +12 V for a write, and off +12 V for a read. Set it before applying power. In the car the usual OBD pin is 13, bridged to pin 16. Steps: [M5.9.2](bootmode.md#m592).
+**M5.9.2:** pin 43 at +12 V before power is the OTP boot. Hold it at +12 V for a write, and off +12 V for a read. Set it before applying power. In the car the usual OBD pin is 13, bridged to pin 16. Steps: [M5.9.2](bootmode.md#m592).
 
 ### After a successful write
 

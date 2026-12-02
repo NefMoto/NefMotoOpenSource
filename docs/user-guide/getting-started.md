@@ -105,11 +105,11 @@ Not saved (reset when you restart the app):
 
 **In the car:** ignition on as required by the car; engine usually off for programming. Expect cluster traffic on K-line. Prefer slow init. Patience on retries.
 
-On a handoff image with the engine running, slow init at `0x01` answers KWP1281 twice. Connect holds that session. It does not try `0x11` and it does not change baud. Read DTCs uses the KWP1281 block titles. To reach KWP2000, set the slow address to `0x11` or use fast init. With the engine stopped, the second `0x01` is already KWP2000 and stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same. Both of those KWP2000 connects are the ME7 writer. They log the same key bytes as the M5.9.2 programming wake. The speed-byte writer is only a refused `10 81` ([M5.9.2](../M5.9.2.md)).
+On a handoff image with the engine running, slow init at `0x01` answers KWP1281 twice. Connect holds that session. It does not try `0x11` and it does not change baud. Read DTCs uses the KWP1281 block titles. To reach KWP2000, set the slow address to `0x11` or use fast init. With the engine stopped, the second `0x01` is already KWP2000 and stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same. Both of those KWP2000 connects are the ME7 writer. They log the same key bytes as the M5.9.2 OTP boot. The speed-byte writer is only a refused `10 81` ([M5.9.2](../M5.9.2.md)).
 
 **On the bench:** direct K-line to the ECU, stable ground and +12 V, adapter in dumb mode.
 
-Typical ME7 K-line is ECU pin 43, which is OBD pin 7. That is not the M5.9.2 programming-wake pin. Confirm against a pinout for your connector.
+Typical ME7 K-line is ECU pin 43, which is OBD pin 7. That is not the M5.9.2 OTP-boot pin. Confirm against a pinout for your connector.
 
 **ME7.5 on the bench:** for KWP read/write, pin 121 must be at +12 V. Facing the ECU connector, it is the top right pin on the small connector, on the same switched +12 V as pins 3, 21, and 62. The app prints this hint when it matters. A connect that works for ident can still fail a programming session if that pin is floating.
 
@@ -121,7 +121,7 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. `-o` writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
 
-On an M5.9.2 programming wake, `ecuflash kwp info` follows the refused `10 81` with a stop-session and a timing change. That has left the ECU silent. Use the connect status line instead ([M5.9.2](../M5.9.2.md)).
+On an M5.9.2 OTP boot, `ecuflash kwp info` follows the refused `10 81` with a stop-session and a timing change. That has left the ECU silent. Use the connect status line instead ([M5.9.2](../M5.9.2.md)).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 
