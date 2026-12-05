@@ -7,7 +7,7 @@ If connect fails, see [Troubleshooting](troubleshooting.md).
 ## Install
 
 - **Windows:** Download the MSI from the [latest GitHub release](https://github.com/NefMoto/NefMotoOpenSource/releases/latest). The installer is 64-bit and goes to `C:\Program Files\NefMotoECUFlasher`. An older 32-bit install under Program Files (x86) should be replaced on upgrade. `ecuflash.exe` is in that folder. The MSI checks for the [.NET 10 Desktop Runtime (x64)](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe). The SDK, console runtime, ASP.NET runtime, and .NET 8 Desktop runtime are not enough. The runtime is not bundled in the MSI.
-- **macOS and Linux:** Download the matching `ecuflash-*-osx-*.tar.gz` or `ecuflash-*-linux-*.tar.gz` from the same release page (`osx-arm64` / `osx-x64` / `linux-arm64` / `linux-x64`). Unpack and run `./ecuflash` from that folder. The archive is self-contained (no separate .NET install). See [Cable](#cable) for serial nodes and the `dialout` group on Linux.
+- **macOS and Linux:** Download the matching `ecuflash-*-osx-*.tar.gz` or `ecuflash-*-linux-*.tar.gz` from the same release page (`osx-arm64` / `osx-x64` / `linux-arm64` / `linux-x64`). Unpack and run `./ecuflash` from that folder. The archive is self-contained (no separate .NET install). See [Cable](#cable) for serial nodes, the `dialout` group, and the Linux FTDI latency timer.
 - The MSI and ECUFlasher window are Windows only. `ecuflash` lists FTDI and CH340 cables on macOS and Linux; see [Cable](#cable).
 
 To build from source instead, see [BUILDING.md](../BUILDING.md).
@@ -39,7 +39,27 @@ Many cheap cables labeled **KWP2000** are FTDI clones. The FTDI drivers that shi
 
 On macOS, `ecuflash` opens these cables as serial ports. A genuine FTDI adapter uses the driver built into macOS and shows up as `/dev/cu.usbserial-*`. A CH340 adapter needs WCH's CH340 DriverKit extension, approved once in System Settings, and shows up as `/dev/cu.wchusbserial*`.
 
-On Linux, `ecuflash` opens these cables as serial ports. The kernel drivers `ftdi_sio` (FTDI) and `ch341` (CH340) create `/dev/ttyUSB*` or `/dev/ttyACM*`. The user must be allowed to open that node, typically by being in the `dialout` group.
+On Linux, the kernel drivers `ftdi_sio` (FTDI) and `ch341` (CH340) create `/dev/ttyUSB*` or `/dev/ttyACM*`. `ecuflash usb` lists those nodes and does not open them. A connect opens the node, which usually requires the `dialout` group.
+
+An FTDI adapter on Linux keeps the kernel latency timer at 16 ms. That is how long the adapter may hold a short reply before sending it to the PC. The Windows build sets the same timer to 2 ms when it opens the cable. `ecuflash` on Linux cannot. Set it to 2 before connecting. Use the tty name from `ecuflash usb`:
+
+```bash
+echo 2 | sudo tee /sys/bus/usb-serial/devices/ttyUSB0/latency_timer
+```
+
+Unplugging the cable restores 16. To keep 2, write `/etc/udev/rules.d/99-ftdi-latency.rules`:
+
+```text
+ACTION=="add", SUBSYSTEM=="usb-serial", DRIVER=="ftdi_sio", ATTR{latency_timer}="2"
+```
+
+Reload the rules and replug the cable:
+
+```bash
+sudo udevadm control --reload
+```
+
+CH340 has no latency timer.
 
 ## First launch
 

@@ -129,7 +129,7 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: ecuflash-${{ matrix.rid }}
-        path: ecuflash-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz
+        path: publish/ecuflash-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz
         if-no-files-found: error
 
   publish-release:

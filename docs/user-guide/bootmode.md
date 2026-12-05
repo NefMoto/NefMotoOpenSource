@@ -65,7 +65,7 @@ Default **57600**. Try **38400** if 57600 fails (especially CH340).
 
 M5.9.2 does not use this loader. The OTP boot is pin 43 at +12 V for a write, and off +12 V for a read ([M5.9.2](#m592)).
 
-9600 and 19200 can fail non-deterministically on CH340 (wrong ACKs, NAK, readback errors). Likely USB latency, buffering, jitter, or voltage — not baud error. Prefer FTDI at those lower rates. [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
+9600 and 19200 can fail non-deterministically on CH340 (wrong ACKs, NAK, readback errors). Likely USB latency, buffering, jitter, or voltage — not baud error. Prefer FTDI at those lower rates. On Linux, an FTDI adapter still waits out the kernel latency timer (16 ms) unless you set it to 2. [Getting started — Cable](getting-started.md#cable). [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 
 **124800** is for speed after you have verified it on that ECU and cable. Most reliable on the bench.
 
