@@ -73,20 +73,88 @@ public sealed class LinuxUsbSerialEnumeratorTests
         }
     }
 
+    [Fact]
+    public void ClassSymlink_ResolvesRelativeDeviceLink()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "nm-sysfs-" + Guid.NewGuid().ToString("N"));
+        var links = new List<string>();
+        try
+        {
+            if (!TryWriteClassSymlink(root, links))
+            {
+                return;
+            }
+
+            UsbSerialPort port = Assert.Single(LinuxUsbSerialEnumerator.Query(root));
+            Assert.Equal("/dev/ttyUSB0", port.PortPath);
+            Assert.Equal(0x0403, port.VendorId);
+            Assert.Equal("K+DCAN", port.ProductName);
+            Assert.Equal("A6000001", port.SerialNumber);
+        }
+        finally
+        {
+            foreach (string link in links)
+            {
+                RemoveLink(link);
+            }
+
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    private static bool TryWriteClassSymlink(string root, List<string> links)
+    {
+        try
+        {
+            WriteClassNode(root, links, "1-4", "ttyUSB0", "0403\n", "K+DCAN\n", "A6000001\n", Path.Combine("..", "..", "..", "ttyUSB0"));
+            // A device link that points at itself must not drop the node above.
+            WriteClassNode(root, links, "1-5", "ttyUSB1", "0403\n", "loop\n", "L\n", "device");
+            return true;
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static void WriteClassNode(string root, List<string> links, string usbName, string ttyName, string vendor, string product, string serial, string deviceTarget)
+    {
+        string usb = Path.Combine(root, "devices", "usb", usbName);
+        string ttyReal = Path.Combine(usb, usbName + ".1.0", ttyName, "tty", ttyName);
+        Directory.CreateDirectory(ttyReal);
+        WriteIds(usb, vendor, product, serial);
+
+        string classDir = Path.Combine(root, "class", "tty");
+        Directory.CreateDirectory(classDir);
+        string classLink = Path.Combine(classDir, ttyName);
+        string deviceLink = Path.Combine(ttyReal, "device");
+        links.Add(classLink);
+        links.Add(deviceLink);
+        Directory.CreateSymbolicLink(classLink, Path.GetRelativePath(classDir, ttyReal));
+        Directory.CreateSymbolicLink(deviceLink, deviceTarget);
+    }
+
+    private static void WriteIds(string dir, string vendor, string product, string serial)
+    {
+        File.WriteAllText(Path.Combine(dir, "idVendor"), vendor);
+        File.WriteAllText(Path.Combine(dir, "product"), product);
+        File.WriteAllText(Path.Combine(dir, "serial"), serial);
+    }
+
     private static void WriteUsb(string root, string usbName, string ttyName, string vendor, string product, string serial)
     {
         // Real sysfs uses "1-1:1.0". ':' is illegal in a Windows path, and the walk only needs a child of the USB device.
-        string ifaceName = usbName + ".1.0";
-        string iface = Path.Combine(root, "devices", "usb", usbName, ifaceName);
-        Directory.CreateDirectory(iface);
         string usb = Path.Combine(root, "devices", "usb", usbName);
-        File.WriteAllText(Path.Combine(usb, "idVendor"), vendor + "\n");
-        File.WriteAllText(Path.Combine(usb, "product"), product);
-        File.WriteAllText(Path.Combine(usb, "serial"), serial);
+        string iface = Path.Combine(usb, usbName + ".1.0");
+        Directory.CreateDirectory(iface);
+        WriteIds(usb, vendor, product, serial);
 
         string tty = Path.Combine(root, "class", "tty", ttyName);
         Directory.CreateDirectory(tty);
-        LinkDevice(Path.Combine(tty, "device"), Path.Combine("..", "..", "..", "devices", "usb", usbName, ifaceName));
+        LinkDevice(Path.Combine(tty, "device"), Path.Combine("..", "..", "..", "devices", "usb", usbName, usbName + ".1.0"));
     }
 
     private static void LinkDevice(string linkPath, string relativeTarget)

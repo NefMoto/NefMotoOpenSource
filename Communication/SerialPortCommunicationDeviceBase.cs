@@ -328,6 +328,7 @@ namespace Communication
 
         /// <summary>
         /// macOS and Linux: one USB serial walk, then <see cref="UsbSerialDeviceMapping.TryCreate"/> per node.
+        /// Does not open the serial node.
         /// </summary>
         internal static IEnumerable<DeviceInfo> EnumerateUsbSerial(DisplayStatusMessageDelegate logMessage = null)
         {
@@ -338,7 +339,7 @@ namespace Communication
                 {
                     DeviceInfo info = UsbSerialDeviceMapping.TryCreate(
                         port.VendorId, port.PortPath, port.ProductName, port.SerialNumber);
-                    if (info == null || !IsPortAccessible(port.PortPath))
+                    if (info == null)
                     {
                         continue;
                     }

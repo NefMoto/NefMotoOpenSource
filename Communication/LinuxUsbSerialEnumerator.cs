@@ -55,12 +55,7 @@ namespace Communication
             foreach (string ttyDir in Directory.GetDirectories(classTty))
             {
                 string name = Path.GetFileName(ttyDir);
-                if (!IsUsbSerialName(name))
-                {
-                    continue;
-                }
-
-                if (!TryReadIdentity(ttyDir, rootFull, out int vendorId, out string product, out string serial))
+                if (!IsUsbSerialName(name) || !TryReadIdentity(ttyDir, rootFull, out int vendorId, out string product, out string serial))
                 {
                     continue;
                 }
@@ -82,30 +77,39 @@ namespace Communication
             vendorId = 0;
             product = null;
             serial = null;
-            string deviceLink = Path.Combine(ttyDir, "device");
-            if (!Directory.Exists(deviceLink))
+            try
             {
-                return false;
-            }
-
-            string current = ResolveDirectory(deviceLink);
-            for (int depth = 0; depth < MaxParentDepth && !string.IsNullOrEmpty(current); depth++)
-            {
-                if (!IsUnderRoot(current, rootFull))
+                // class/tty/ttyUSB* is a symlink. "device" is relative to the real directory.
+                string ttyReal = ResolveDirectory(ttyDir);
+                string deviceLink = Path.Combine(ttyReal, "device");
+                if (!Directory.Exists(deviceLink))
                 {
                     return false;
                 }
 
-                string vendorPath = Path.Combine(current, "idVendor");
-                if (File.Exists(vendorPath) && TryParseVendor(vendorPath, out vendorId))
+                string current = ResolveDirectory(deviceLink);
+                for (int depth = 0; depth < MaxParentDepth && !string.IsNullOrEmpty(current); depth++)
                 {
-                    product = ReadTrimmed(Path.Combine(current, "product"));
-                    serial = ReadTrimmed(Path.Combine(current, "serial"));
-                    return true;
-                }
+                    if (!IsUnderRoot(current, rootFull))
+                    {
+                        return false;
+                    }
 
-                DirectoryInfo parent = Directory.GetParent(current);
-                current = parent == null ? null : parent.FullName;
+                    string vendorPath = Path.Combine(current, "idVendor");
+                    if (File.Exists(vendorPath) && TryParseVendor(vendorPath, out vendorId))
+                    {
+                        product = ReadTrimmed(Path.Combine(current, "product"));
+                        serial = ReadTrimmed(Path.Combine(current, "serial"));
+                        return true;
+                    }
+
+                    DirectoryInfo parent = Directory.GetParent(current);
+                    current = parent == null ? null : parent.FullName;
+                }
+            }
+            catch (IOException)
+            {
+                return false;
             }
 
             return false;

@@ -59,7 +59,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 ### Platform
 
 - The ECUFlasher window and the MSI are Windows only. [Getting started](docs/user-guide/getting-started.md#install)
-- `ecuflash` opens FTDI and CH340 cables on macOS and Linux. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`). Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`); opening the node usually requires the `dialout` group. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+- `ecuflash` opens FTDI and CH340 cables on macOS and Linux. `ecuflash usb` lists them and does not open the node. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`). Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`). Opening the node usually requires the `dialout` group. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
 
 ### ECU Support
 

@@ -19,8 +19,11 @@ make installer
 # Framework-dependent publish folder (not the MSI; still needs .NET 10)
 make publish
 
-# Self-contained single-file ecuflash tar.gz for one RID (linux-x64, linux-arm64, osx-x64, osx-arm64)
-make ecuflash RID=linux-x64
+# Self-contained ecuflash tar.gz. On Linux and macOS, RID comes from uname.
+make ecuflash
+
+# Or name one: linux-x64, linux-arm64, osx-x64, osx-arm64
+make ecuflash RID=linux-arm64
 
 # Clean build artifacts
 make clean
@@ -50,7 +53,7 @@ build.bat publish
 
 `make publish` / `build.bat publish` writes a framework-dependent copy to `publish/NefMotoECUFlasher`. It is not a substitute for the MSI: no shortcuts, no installer .NET check, and it still needs the .NET 10 Desktop runtime. `MemoryLayouts` is copied next to the executable. This is not a single-file exe.
 
-`make ecuflash RID=…` writes a self-contained single-file `ecuflash` plus `MemoryLayouts/` to `publish/ecuflash-<rid>/` and packs `ecuflash-<version>-<rid>.tar.gz` in the repo root. `build.yml` smokes `linux-x64` and `osx-arm64` on every push/PR. Release CI publishes all four RIDs (`linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`). [RELEASE.md](RELEASE.md)
+`make ecuflash` writes a self-contained single-file `ecuflash` plus `MemoryLayouts/` to `publish/ecuflash-<rid>/` and packs `publish/ecuflash-<version>-<rid>.tar.gz`. On Linux and macOS the Makefile sets `RID` from `uname` (`linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`). Pass `RID=` to override, including a cross-publish. CI always passes `RID`. `build.yml` smokes `linux-x64` and `osx-arm64` on every push/PR. Release CI publishes all four RIDs. [RELEASE.md](RELEASE.md)
 
 ## Fake update check
 
