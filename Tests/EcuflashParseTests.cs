@@ -46,12 +46,10 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(expected, Program.ResolveLayoutName(name));
         }
 
-        [Theory]
-        [InlineData("--layout")]
-        [InlineData("kwp", "read", "full", "--layout", "-o", "out.bin")]
-        public void Layout_with_no_name_lists_layouts(params string[] args)
+        [Fact]
+        public void Layout_with_no_name_lists_layouts()
         {
-            Program.Request request = Parse(args);
+            Program.Request request = Parse("--layout");
             Assert.True(request.LayoutList);
             Assert.Null(request.LayoutName);
         }
@@ -61,15 +59,16 @@ namespace NefMotoOpenSource.Tests
         [InlineData("--force")]
         public void Force_skips_prompts(string flag)
         {
-            Program.Request request = Parse("kwp", "read", "full", "-o", "out.bin", flag);
+            Program.Request request = Parse("kwp", "read", "full", "out.bin", flag);
             Assert.True(request.Force);
             Assert.Null(request.LayoutName);
+            Assert.Equal("out.bin", request.OutputPath);
         }
 
         [Fact]
         public void Force_given_twice_fails()
         {
-            Assert.False(Program.TryParse(new[] { "kwp", "read", "full", "-o", "out.bin", "-f", "--force" }, out _, out string? error));
+            Assert.False(Program.TryParse(new[] { "kwp", "read", "full", "out.bin", "-f", "--force" }, out _, out string? error));
             Assert.Equal("--force was given twice.", error);
         }
 
@@ -87,8 +86,9 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Theory]
-        [InlineData("bootmode reset -i image.bin", "reset does not take -i, -o, --no-verify, or an EEPROM part.")]
-        [InlineData("bootmode reset -o out.bin", "reset does not take -i, -o, --no-verify, or an EEPROM part.")]
+        [InlineData("bootmode reset image.bin", "reset does not take a file, --no-verify, or an EEPROM part.")]
+        [InlineData("bootmode reset -i image.bin", "Unknown option -i.")]
+        [InlineData("bootmode reset -o out.bin", "Unknown option -o.")]
         [InlineData("bootmode reset --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
         [InlineData("bootmode reset --slow", "--slow applies to KWP.")]
         [InlineData("kwp reset", "Reset is a bootmode command.")]
@@ -101,7 +101,7 @@ namespace NefMotoOpenSource.Tests
         [Fact]
         public void Bootmode_verify_takes_an_image()
         {
-            Program.Request request = Parse("bootmode", "verify", "-i", "image.bin", "-f");
+            Program.Request request = Parse("bootmode", "verify", "image.bin", "-f");
             Assert.True(request.Verify);
             Assert.False(request.Read);
             Assert.False(request.Kwp);
@@ -110,12 +110,12 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Theory]
-        [InlineData("bootmode verify", "verify needs -i image.bin.")]
-        [InlineData("bootmode verify -i image.bin -o out.bin", "verify does not take -o.")]
-        [InlineData("bootmode verify -i image.bin --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
-        [InlineData("bootmode verify -i image.bin --no-verify", "verify does not take --no-verify.")]
-        [InlineData("kwp verify -i image.bin", "Full-chip verify is a bootmode command.")]
-        [InlineData("bootmode verify full -i image.bin", "verify does not take full or diff. Pass bootmode verify -i FILE.")]
+        [InlineData("bootmode verify", "verify needs FILE.")]
+        [InlineData("bootmode verify image.bin out.bin", "verify takes one FILE.")]
+        [InlineData("bootmode verify -i image.bin", "Unknown option -i.")]
+        [InlineData("bootmode verify image.bin --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
+        [InlineData("bootmode verify image.bin --no-verify", "verify does not take --no-verify.")]
+        [InlineData("kwp verify image.bin", "Full-chip verify is a bootmode command.")]
         public void Bootmode_verify_rejects_a_bad_command(string command, string expected)
         {
             Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
@@ -140,7 +140,7 @@ namespace NefMotoOpenSource.Tests
         [InlineData("bootmode", false)]
         public void Info_keeps_the_output_file(string protocol, bool kwp)
         {
-            Program.Request request = Parse(protocol, "info", "-o", "info.txt");
+            Program.Request request = Parse(protocol, "info", "info.txt");
             Assert.True(request.Info);
             Assert.Equal(kwp, request.Kwp);
             Assert.Equal("info.txt", request.OutputPath);
@@ -149,7 +149,7 @@ namespace NefMotoOpenSource.Tests
         [Fact]
         public void Kwp_dtc_read_keeps_the_output_file()
         {
-            Program.Request request = Parse("kwp", "dtc", "read", "-o", "dtcs.txt");
+            Program.Request request = Parse("kwp", "dtc", "read", "dtcs.txt");
             Assert.True(request.DtcRead);
             Assert.Equal("dtcs.txt", request.OutputPath);
         }
@@ -163,17 +163,21 @@ namespace NefMotoOpenSource.Tests
             Assert.True(request.Kwp);
         }
 
-        [Fact]
-        public void Bootmode_immo_off_keeps_the_backup_and_the_95p08_preset()
+        [Theory]
+        [InlineData("immo", "off", "--95p08", "95P08", true)]
+        [InlineData("lockout", "clear", "--95160", "95160", false)]
+        public void Bootmode_eeprom_edit_keeps_the_backup_and_the_part(
+            string verb, string mode, string partFlag, string part, bool immo)
         {
-            Program.Request request = Parse("bootmode", "immo", "off", "--95p08", "-o", "backup.bin", "--no-verify");
-            Assert.True(request.ImmoOff);
+            Program.Request request = Parse("bootmode", verb, mode, partFlag, "backup.bin", "--no-verify");
+            Assert.Equal(immo, request.ImmoOff);
+            Assert.Equal(!immo, request.LockoutClear);
             Assert.False(request.Kwp);
-            Assert.Equal("95P08", request.EepromPart);
-            Assert.Equal("95P08", Parse("bootmode", "immo", "off", "--95P08").EepromPart);
-            Assert.Equal("95160", Parse("bootmode", "immo", "off", "--95160").EepromPart);
-            Assert.Equal("95080", Parse("bootmode", "immo", "off", "--95080").EepromPart);
-            Assert.Null(Parse("bootmode", "immo", "off").EepromPart);
+            Assert.Equal(part, request.EepromPart);
+            Assert.Equal("95P08", Parse("bootmode", verb, mode, "--95P08").EepromPart);
+            Assert.Equal("95160", Parse("bootmode", verb, mode, "--95160").EepromPart);
+            Assert.Equal("95080", Parse("bootmode", verb.ToUpperInvariant(), mode.ToUpperInvariant(), "--95080").EepromPart);
+            Assert.Null(Parse("bootmode", verb, mode).EepromPart);
             Assert.Equal("backup.bin", request.OutputPath);
             Assert.True(request.NoVerify);
             Assert.False(request.Force);
@@ -182,17 +186,26 @@ namespace NefMotoOpenSource.Tests
         [Theory]
         [InlineData("bootmode dtc read", "DTC read and clear are KWP commands.")]
         [InlineData("kwp dtc write", "DTC command must be read or clear.")]
-        [InlineData("kwp dtc read -i image.bin", "dtc does not take -i, --layout, --no-verify, or an EEPROM part.")]
-        [InlineData("kwp dtc clear -o dtcs.txt", "dtc clear does not take -o.")]
+        [InlineData("kwp dtc read -i image.bin", "Unknown option -i.")]
+        [InlineData("kwp dtc read --layout 29F800BB", "dtc does not take --layout, --no-verify, or an EEPROM part.")]
+        [InlineData("kwp dtc clear dtcs.txt", "dtc clear does not take a file.")]
+        [InlineData("kwp dtc clear -o dtcs.txt", "Unknown option -o.")]
         [InlineData("kwp immo off", "Immo off is a bootmode command.")]
         [InlineData("bootmode immo on", "Immo command must be off.")]
-        [InlineData("bootmode immo off -i image.bin", "immo off does not take -i.")]
+        [InlineData("bootmode immo off a.bin b.bin", "immo off takes at most one FILE.")]
         [InlineData("bootmode immo off --layout 29F800BB", "immo off does not take --layout.")]
         [InlineData("bootmode immo off --slow", "--slow applies to KWP.")]
-        [InlineData("kwp info --95p08", "An EEPROM part applies to bootmode immo off, eeprom read, or eeprom write.")]
-        [InlineData("kwp read dtc", "Pass kwp dtc read, kwp dtc clear, or bootmode immo off.")]
+        [InlineData("kwp lockout clear", "Lockout clear is a bootmode command.")]
+        [InlineData("bootmode lockout", "Pass bootmode lockout clear.")]
+        [InlineData("bootmode lockout reset", "Lockout command must be clear.")]
+        [InlineData("bootmode lockout clear a.bin b.bin", "lockout clear takes at most one FILE.")]
+        [InlineData("bootmode lockout clear --layout 29F800BB", "lockout clear does not take --layout.")]
+        [InlineData("bootmode lockout clear --slow", "--slow applies to KWP.")]
+        [InlineData("kwp info --95p08", "An EEPROM part applies to bootmode immo off, lockout clear, eeprom read, or eeprom write.")]
+        [InlineData("kwp read dtc", "Pass kwp dtc read, kwp dtc clear, bootmode immo off, or bootmode lockout clear.")]
         [InlineData("bootmode immo off --95p08 --95p08", "EEPROM part was given twice.")]
         [InlineData("bootmode immo off --95p08 --95160", "EEPROM part was given twice.")]
+        [InlineData("bootmode lockout clear --95p08 --95160", "EEPROM part was given twice.")]
         public void Dtc_and_immo_reject_a_bad_command(string command, string expected)
         {
             Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
@@ -202,34 +215,36 @@ namespace NefMotoOpenSource.Tests
         [Fact]
         public void Bootmode_eeprom_read_and_write_keep_the_part()
         {
-            Program.Request read = Parse("bootmode", "eeprom", "read", "--95160", "-o", "eeprom.bin");
+            Program.Request read = Parse("bootmode", "eeprom", "read", "--95160", "eeprom.bin");
             Assert.True(read.EepromRead);
             Assert.False(read.EepromWrite);
             Assert.False(read.Kwp);
             Assert.Equal("95160", read.EepromPart);
             Assert.Equal("eeprom.bin", read.OutputPath);
 
-            Program.Request write = Parse("bootmode", "EEPROM", "WRITE", "--95p08", "-i", "eeprom.bin", "--no-verify", "-f");
+            Program.Request write = Parse("bootmode", "EEPROM", "WRITE", "--95p08", "eeprom.bin", "--no-verify", "-f");
             Assert.True(write.EepromWrite);
             Assert.False(write.EepromRead);
             Assert.Equal("95P08", write.EepromPart);
             Assert.Equal("eeprom.bin", write.InputPath);
             Assert.True(write.NoVerify);
             Assert.True(write.Force);
-            Assert.Null(Parse("bootmode", "eeprom", "read", "-o", "eeprom.bin").EepromPart);
+            Assert.Null(Parse("bootmode", "eeprom", "read", "eeprom.bin").EepromPart);
         }
 
         [Theory]
-        [InlineData("bootmode eeprom", "Pass bootmode eeprom read -o FILE or bootmode eeprom write -i FILE.")]
-        [InlineData("kwp eeprom read -o eeprom.bin", "EEPROM read and write are bootmode commands.")]
-        [InlineData("bootmode eeprom dump -o eeprom.bin", "EEPROM command must be read or write.")]
-        [InlineData("bootmode eeprom read", "An EEPROM read needs -o eeprom.bin.")]
-        [InlineData("bootmode eeprom read -i eeprom.bin -o eeprom.bin", "An EEPROM read does not take -i.")]
-        [InlineData("bootmode eeprom read -o eeprom.bin --no-verify", "An EEPROM read does not take --no-verify.")]
-        [InlineData("bootmode eeprom write", "An EEPROM write needs -i eeprom.bin.")]
-        [InlineData("bootmode eeprom write -i eeprom.bin -o eeprom.bin", "An EEPROM write does not take -o.")]
-        [InlineData("bootmode eeprom read -o eeprom.bin --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
-        [InlineData("bootmode eeprom write -i eeprom.bin --slow", "--slow applies to KWP.")]
+        [InlineData("bootmode eeprom", "Pass bootmode eeprom read FILE or bootmode eeprom write FILE.")]
+        [InlineData("kwp eeprom read eeprom.bin", "EEPROM read and write are bootmode commands.")]
+        [InlineData("bootmode eeprom dump eeprom.bin", "EEPROM command must be read or write.")]
+        [InlineData("bootmode eeprom read", "An EEPROM read needs FILE.")]
+        [InlineData("bootmode eeprom read a.bin b.bin", "An EEPROM read takes one FILE.")]
+        [InlineData("bootmode eeprom read eeprom.bin --no-verify", "An EEPROM read does not take --no-verify.")]
+        [InlineData("bootmode eeprom write", "An EEPROM write needs FILE.")]
+        [InlineData("bootmode eeprom write a.bin b.bin", "An EEPROM write takes one FILE.")]
+        [InlineData("bootmode eeprom read eeprom.bin --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
+        [InlineData("bootmode eeprom write eeprom.bin --slow", "--slow applies to KWP.")]
+        [InlineData("bootmode eeprom read -o eeprom.bin", "Unknown option -o.")]
+        [InlineData("bootmode eeprom write -i eeprom.bin", "Unknown option -i.")]
         public void Bootmode_eeprom_rejects_a_bad_command(string command, string expected)
         {
             Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
@@ -239,9 +254,35 @@ namespace NefMotoOpenSource.Tests
         [Fact]
         public void Full_kwp_read_keeps_the_layout_word()
         {
-            Program.Request request = Parse("kwp", "write", "full", "-i", "image.bin", "--layout", "512k");
+            Program.Request request = Parse("kwp", "write", "full", "image.bin", "--layout", "512k");
             Assert.Equal("512k", request.LayoutName);
             Assert.Equal("29F400BB", Program.ResolveLayoutName(request.LayoutName!));
+            Assert.Equal("image.bin", request.InputPath);
+        }
+
+        [Fact]
+        public void Diff_read_takes_base_and_out()
+        {
+            Program.Request request = Parse("kwp", "read", "diff", "base.bin", "out.bin");
+            Assert.True(request.Read);
+            Assert.True(request.Diff);
+            Assert.Equal("base.bin", request.InputPath);
+            Assert.Equal("out.bin", request.OutputPath);
+        }
+
+        [Theory]
+        [InlineData("kwp read full", "A read needs FILE.")]
+        [InlineData("kwp read full a.bin b.bin", "A full read takes one FILE.")]
+        [InlineData("kwp read diff base.bin", "A diff read needs BASE and OUT.")]
+        [InlineData("kwp read diff a.bin b.bin c.bin", "A diff read takes BASE and OUT.")]
+        [InlineData("kwp write full", "A write needs FILE.")]
+        [InlineData("kwp write full a.bin b.bin", "A write takes one FILE.")]
+        [InlineData("kwp read full -o out.bin", "Unknown option -o.")]
+        [InlineData("kwp write full -i image.bin", "Unknown option -i.")]
+        public void Flash_read_write_reject_a_bad_command(string command, string expected)
+        {
+            Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
+            Assert.Equal(expected, error);
         }
     }
 }

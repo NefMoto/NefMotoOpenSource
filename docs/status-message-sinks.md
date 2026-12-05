@@ -28,7 +28,7 @@ Local developer note for `StatusMessageType` and where each value goes.
 
 | Type / helper | Stream | Default | `-v` | `-vv` | `-vvv` | `-d` |
 | --- | --- | --- | --- | --- | --- | --- |
-| `Result` (product lines) | stdout (or `-o` only) | yes | yes | yes | yes | yes |
+| `Result` (product lines) | stdout (or FILE only) | yes | yes | yes | yes | yes |
 | `Error` / `ERROR` | stderr | yes | yes | yes | yes | yes |
 | `Progress` / `PROGRESS` | stderr | yes | yes | yes | yes | yes |
 | Prompts | stderr | yes | yes | yes | yes | yes |

@@ -108,9 +108,9 @@ namespace Ecuflash
                 return RunDtc(request);
             }
 
-            if (request.ImmoOff)
+            if (request.ImmoOff || request.LockoutClear)
             {
-                return RunImmoOff(request);
+                return RunEepromEdit(request);
             }
 
             if (request.EepromRead || request.EepromWrite)
@@ -485,9 +485,9 @@ namespace Ecuflash
             return true;
         }
 
-        static int RunImmoOff(Request request)
+        static int RunEepromEdit(Request request)
         {
-            return RunOnDevice(request, device => WithBoot(request, device, boot => FinishImmoOff(request, boot)));
+            return RunOnDevice(request, device => WithBoot(request, device, boot => FinishEepromEdit(request, boot)));
         }
 
         static int RunOnDevice(Request request, Func<DeviceInfo, int> body)
@@ -496,7 +496,7 @@ namespace Ecuflash
             return device == null ? status : body(device);
         }
 
-        static int FinishImmoOff(Request request, BootstrapInterface boot)
+        static int FinishEepromEdit(Request request, BootstrapInterface boot)
         {
             BootstrapInterface.BootmodeEepromSettings settings = EepromSettings(request);
             Log(1, "Preset: " + EepromPreset(request) + ".");
@@ -516,16 +516,11 @@ namespace Ecuflash
             }
 
             byte[] image = (byte[])original.Clone();
-            Me7Eeprom95040Immo.Result result = WideImmo(request)
-                ? Me7Eeprom95P08Immo.TryDisable(image)
-                : Me7Eeprom95040Immo.TryDisable(image);
-            if (result != Me7Eeprom95040Immo.Result.Applied)
+            EepromEditResult result = ApplyEepromEdit(request, image);
+            if (result != EepromEditResult.Applied)
             {
-                bool already = result == Me7Eeprom95040Immo.Result.AlreadyOff;
-                EmitOutcome(already,
-                    already
-                        ? "Immo is already off. Chip was not written."
-                        : "Immo bytes do not match. Chip was not written.");
+                bool already = result == EepromEditResult.AlreadyDone;
+                EmitOutcome(already, EepromEditSkipMessage(request, already));
                 if ((request.OutputPath != null) && !SaveImmoBytes(request.OutputPath, original))
                 {
                     return 1;
@@ -534,7 +529,7 @@ namespace Ecuflash
                 return already ? 0 : 1;
             }
 
-            string backupPath = request.OutputPath ?? DefaultImmoBackupName(request);
+            string backupPath = request.OutputPath ?? DefaultEepromEditBackupName(request);
             if (!SaveImmoBytes(backupPath, original))
             {
                 Error("Chip was not written.");
@@ -550,15 +545,58 @@ namespace Ecuflash
                 return 1;
             }
 
-            Progress(verify ? "Immo off. Written and verified." : "Immo off. Written (not verified).");
+            string done = request.LockoutClear ? "Lockout cleared." : "Immo off.";
+            Progress(verify ? done + " Written and verified." : done + " Written (not verified).");
             return 0;
+        }
+
+        static EepromEditResult ApplyEepromEdit(Request request, byte[] image)
+        {
+            if (request.LockoutClear)
+            {
+                Me7Eeprom95040Page3031.Result result = Me7Eeprom95040Page3031.TryResetLockout(image);
+                if (result == Me7Eeprom95040Page3031.Result.Applied)
+                {
+                    return EepromEditResult.Applied;
+                }
+
+                return result == Me7Eeprom95040Page3031.Result.AlreadyDone
+                    ? EepromEditResult.AlreadyDone
+                    : EepromEditResult.Refused;
+            }
+
+            Me7Eeprom95040Immo.Result immo = WideImmo(request)
+                ? Me7Eeprom95P08Immo.TryDisable(image)
+                : Me7Eeprom95040Immo.TryDisable(image);
+            if (immo == Me7Eeprom95040Immo.Result.Applied)
+            {
+                return EepromEditResult.Applied;
+            }
+
+            return immo == Me7Eeprom95040Immo.Result.AlreadyOff
+                ? EepromEditResult.AlreadyDone
+                : EepromEditResult.Refused;
+        }
+
+        static string EepromEditSkipMessage(Request request, bool already)
+        {
+            if (request.LockoutClear)
+            {
+                return already
+                    ? "Lockout bytes are already 00 00. Chip was not written."
+                    : "Lockout edit refused. Chip was not written.";
+            }
+
+            return already
+                ? "Immo is already off. Chip was not written."
+                : "Immo bytes do not match. Chip was not written.";
         }
 
         static bool SaveImmoBytes(string path, byte[] data)
         {
             if (File.Exists(path))
             {
-                Error("File already exists: " + Path.GetFullPath(path) + ". Pass -o with a new name.");
+                Error("File already exists: " + Path.GetFullPath(path) + ". Pass a different output file name.");
                 return false;
             }
 
@@ -576,9 +614,17 @@ namespace Ecuflash
             return true;
         }
 
-        static string DefaultImmoBackupName(Request request)
+        static string DefaultEepromEditBackupName(Request request)
         {
-            return "eeprom-" + ImmoPart(request).ToLowerInvariant() + "-before-immo.bin";
+            string kind = request.LockoutClear ? "lockout" : "immo";
+            return "eeprom-" + ImmoPart(request).ToLowerInvariant() + "-before-" + kind + ".bin";
+        }
+
+        enum EepromEditResult
+        {
+            Applied,
+            AlreadyDone,
+            Refused
         }
 
         static int RunEeprom(Request request)
@@ -1636,7 +1682,7 @@ namespace Ecuflash
                     continue;
                 }
 
-                if ((arg == "-i") || (arg == "-o") || (arg == "--baud") || (arg == "--usb"))
+                if ((arg == "--baud") || (arg == "--usb"))
                 {
                     if ((i + 1) >= args.Length)
                     {
@@ -1645,27 +1691,7 @@ namespace Ecuflash
                     }
 
                     string value = args[++i];
-                    if (arg == "-i")
-                    {
-                        if (request.InputPath != null)
-                        {
-                            error = "-i was given twice.";
-                            return false;
-                        }
-
-                        request.InputPath = value;
-                    }
-                    else if (arg == "-o")
-                    {
-                        if (request.OutputPath != null)
-                        {
-                            error = "-o was given twice.";
-                            return false;
-                        }
-
-                        request.OutputPath = value;
-                    }
-                    else if (arg == "--baud")
+                    if (arg == "--baud")
                     {
                         if (request.HasBaud || !uint.TryParse(value, out uint baud) || (baud == 0))
                         {
@@ -1676,7 +1702,7 @@ namespace Ecuflash
                         request.Baud = baud;
                         request.HasBaud = true;
                     }
-                    else if (arg == "--usb")
+                    else
                     {
                         if (request.UsbIndex.HasValue || !int.TryParse(value, out int usb) || (usb < 0))
                         {
@@ -1776,82 +1802,101 @@ namespace Ecuflash
                 return Accept(request, out error);
             }
 
-            if (positionals.Count == 1)
-            {
-                string command = positionals[0];
-                if (command.Equals("usb", StringComparison.OrdinalIgnoreCase) || command.Equals("layouts", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (HasFlashOption(request))
-                    {
-                        error = command + " does not take options.";
-                        return false;
-                    }
-
-                    if (command.Equals("usb", StringComparison.OrdinalIgnoreCase))
-                    {
-                        request.UsbList = true;
-                    }
-                    else
-                    {
-                        request.LayoutList = true;
-                    }
-
-                    return Accept(request, out error);
-                }
-            }
-
-            if (positionals.Count == 2)
-            {
-                if (positionals[1].Equals("eeprom", StringComparison.OrdinalIgnoreCase))
-                {
-                    error = positionals[0].Equals("bootmode", StringComparison.OrdinalIgnoreCase)
-                        ? "Pass bootmode eeprom read -o FILE or bootmode eeprom write -i FILE."
-                        : "EEPROM read and write are bootmode commands.";
-                    return false;
-                }
-
-                if (positionals[1].Equals("verify", StringComparison.OrdinalIgnoreCase))
-                {
-                    return ParseVerify(positionals, request, out error);
-                }
-
-                if (positionals[1].Equals("reset", StringComparison.OrdinalIgnoreCase))
-                {
-                    return ParseReset(positionals, request, out error);
-                }
-
-                return ParseInfo(positionals, request, out error);
-            }
-
-            if ((positionals.Count >= 2)
-                && positionals[1].Equals("eeprom", StringComparison.OrdinalIgnoreCase)
-                && (positionals.Count != 3))
-            {
-                error = positionals[0].Equals("bootmode", StringComparison.OrdinalIgnoreCase)
-                    ? "Pass bootmode eeprom read -o FILE or bootmode eeprom write -i FILE."
-                    : "EEPROM read and write are bootmode commands.";
-                return false;
-            }
-
-            if (positionals.Count != 3)
+            if (positionals.Count == 0)
             {
                 error = CommandError();
                 return false;
             }
 
-            if (positionals[1].Equals("eeprom", StringComparison.OrdinalIgnoreCase))
+            string first = positionals[0];
+            if (first.Equals("usb", StringComparison.OrdinalIgnoreCase) || first.Equals("layouts", StringComparison.OrdinalIgnoreCase))
             {
+                if (Trailing(positionals, 1).Count != 0)
+                {
+                    error = first + " does not take a file.";
+                    return false;
+                }
+
+                if (HasFlashOption(request))
+                {
+                    error = first + " does not take options.";
+                    return false;
+                }
+
+                if (first.Equals("usb", StringComparison.OrdinalIgnoreCase))
+                {
+                    request.UsbList = true;
+                }
+                else
+                {
+                    request.LayoutList = true;
+                }
+
+                return Accept(request, out error);
+            }
+
+            if (positionals.Count < 2)
+            {
+                error = CommandError();
+                return false;
+            }
+
+            string second = positionals[1];
+            if (second.Equals("eeprom", StringComparison.OrdinalIgnoreCase))
+            {
+                if (positionals.Count < 3)
+                {
+                    error = first.Equals("bootmode", StringComparison.OrdinalIgnoreCase)
+                        ? "Pass bootmode eeprom read FILE or bootmode eeprom write FILE."
+                        : "EEPROM read and write are bootmode commands.";
+                    return false;
+                }
+
                 return ParseEeprom(positionals, request, out error);
             }
 
-            if (positionals[1].Equals("dtc", StringComparison.OrdinalIgnoreCase))
+            if (second.Equals("lockout", StringComparison.OrdinalIgnoreCase))
+            {
+                if (positionals.Count < 3)
+                {
+                    error = first.Equals("bootmode", StringComparison.OrdinalIgnoreCase)
+                        ? "Pass bootmode lockout clear."
+                        : "Lockout clear is a bootmode command.";
+                    return false;
+                }
+
+                return ParseEepromEdit(positionals, request, lockout: true, out error);
+            }
+
+            if (second.Equals("verify", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseVerify(positionals, request, out error);
+            }
+
+            if (second.Equals("reset", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseReset(positionals, request, out error);
+            }
+
+            if (second.Equals("info", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseInfo(positionals, request, out error);
+            }
+
+            if (positionals.Count < 3)
+            {
+                error = CommandError();
+                return false;
+            }
+
+            if (second.Equals("dtc", StringComparison.OrdinalIgnoreCase))
             {
                 return ParseDtc(positionals, request, out error);
             }
 
-            if (positionals[1].Equals("immo", StringComparison.OrdinalIgnoreCase))
+            if (second.Equals("immo", StringComparison.OrdinalIgnoreCase))
             {
-                return ParseImmo(positionals, request, out error);
+                return ParseEepromEdit(positionals, request, lockout: false, out error);
             }
 
             string protocol = positionals[0];
@@ -1867,27 +1912,23 @@ namespace Ecuflash
                 return false;
             }
 
-            if (verb.Equals("verify", StringComparison.OrdinalIgnoreCase))
-            {
-                error = "verify does not take full or diff. Pass bootmode verify -i FILE.";
-                return false;
-            }
-
             if (verb.Equals("read", StringComparison.OrdinalIgnoreCase))
             {
                 request.Read = true;
             }
             else if (!verb.Equals("write", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Command must be read, write, dtc, or immo.";
+                error = "Command must be read, write, dtc, immo, or lockout.";
                 return false;
             }
 
             if (mode.Equals("dtc", StringComparison.OrdinalIgnoreCase)
                 || mode.Equals("immo", StringComparison.OrdinalIgnoreCase)
-                || mode.Equals("off", StringComparison.OrdinalIgnoreCase))
+                || mode.Equals("lockout", StringComparison.OrdinalIgnoreCase)
+                || mode.Equals("off", StringComparison.OrdinalIgnoreCase)
+                || mode.Equals("clear", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Pass kwp dtc read, kwp dtc clear, or bootmode immo off.";
+                error = "Pass kwp dtc read, kwp dtc clear, bootmode immo off, or bootmode lockout clear.";
                 return false;
             }
 
@@ -1910,44 +1951,74 @@ namespace Ecuflash
                 }
             }
 
+            IReadOnlyList<string> files = Trailing(positionals, 3);
             if (request.Read)
             {
-                if (request.OutputPath == null)
-                {
-                    error = "A read needs -o out.bin.";
-                    return false;
-                }
-
                 if (request.Diff)
                 {
-                    if (request.InputPath == null)
+                    if (files.Count != 2)
                     {
-                        error = "A diff read needs -i base.bin.";
+                        error = files.Count < 2
+                            ? "A diff read needs BASE and OUT."
+                            : "A diff read takes BASE and OUT.";
                         return false;
                     }
+
+                    request.InputPath = files[0];
+                    request.OutputPath = files[1];
                 }
-                else if (request.InputPath != null)
+                else if (!TakeOneFile(files, "A read needs FILE.", "A full read takes one FILE.", out request.OutputPath, out error))
                 {
-                    error = "A full read does not take -i.";
                     return false;
                 }
             }
-            else
+            else if (!TakeOneFile(files, "A write needs FILE.", "A write takes one FILE.", out request.InputPath, out error))
             {
-                if (request.InputPath == null)
-                {
-                    error = "A write needs -i image.bin.";
-                    return false;
-                }
-
-                if (request.OutputPath != null)
-                {
-                    error = "A write does not take -o.";
-                    return false;
-                }
+                return false;
             }
 
             return Accept(request, out error);
+        }
+
+        static IReadOnlyList<string> Trailing(List<string> positionals, int prefixLen)
+        {
+            if (positionals.Count <= prefixLen)
+            {
+                return Array.Empty<string>();
+            }
+
+            return positionals.GetRange(prefixLen, positionals.Count - prefixLen);
+        }
+
+        static bool TakeOneFile(IReadOnlyList<string> files, string need, string tooMany, out string? path, out string? error)
+        {
+            if (files.Count != 1)
+            {
+                path = null;
+                error = files.Count == 0 ? need : tooMany;
+                return false;
+            }
+
+            path = files[0];
+            error = null;
+            return true;
+        }
+
+        static bool TakeOptionalOutput(IReadOnlyList<string> files, Request request, string command, out string? error)
+        {
+            if (files.Count > 1)
+            {
+                error = command + " takes at most one FILE.";
+                return false;
+            }
+
+            if (files.Count == 1)
+            {
+                request.OutputPath = files[0];
+            }
+
+            error = null;
+            return true;
         }
 
         static bool ParseDtc(List<string> positionals, Request request, out string? error)
@@ -1966,15 +2037,23 @@ namespace Ecuflash
                 return false;
             }
 
-            if ((request.InputPath != null) || (request.LayoutName != null) || request.NoVerify || (request.EepromPart != null))
+            if ((request.LayoutName != null) || request.NoVerify || (request.EepromPart != null))
             {
-                error = "dtc does not take -i, --layout, --no-verify, or an EEPROM part.";
+                error = "dtc does not take --layout, --no-verify, or an EEPROM part.";
                 return false;
             }
 
-            if (clear && (request.OutputPath != null))
+            IReadOnlyList<string> files = Trailing(positionals, 3);
+            if (clear)
             {
-                error = "dtc clear does not take -o.";
+                if (files.Count != 0)
+                {
+                    error = "dtc clear does not take a file.";
+                    return false;
+                }
+            }
+            else if (!TakeOptionalOutput(files, request, "dtc read", out error))
+            {
                 return false;
             }
 
@@ -1985,17 +2064,19 @@ namespace Ecuflash
             return true;
         }
 
-        static bool ParseImmo(List<string> positionals, Request request, out string? error)
+        static bool ParseEepromEdit(List<string> positionals, Request request, bool lockout, out string? error)
         {
+            string command = lockout ? "lockout clear" : "immo off";
             if (!positionals[0].Equals("bootmode", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Immo off is a bootmode command.";
+                error = lockout ? "Lockout clear is a bootmode command." : "Immo off is a bootmode command.";
                 return false;
             }
 
-            if (!positionals[2].Equals("off", StringComparison.OrdinalIgnoreCase))
+            string mode = lockout ? "clear" : "off";
+            if (!positionals[2].Equals(mode, StringComparison.OrdinalIgnoreCase))
             {
-                error = "Immo command must be off.";
+                error = lockout ? "Lockout command must be clear." : "Immo command must be off.";
                 return false;
             }
 
@@ -2007,18 +2088,24 @@ namespace Ecuflash
 
             if (request.LayoutName != null)
             {
-                error = "immo off does not take --layout.";
+                error = command + " does not take --layout.";
                 return false;
             }
 
-            if (request.InputPath != null)
+            if (!TakeOptionalOutput(Trailing(positionals, 3), request, command, out error))
             {
-                error = "immo off does not take -i.";
                 return false;
             }
 
-            request.ImmoOff = true;
-            error = null;
+            if (lockout)
+            {
+                request.LockoutClear = true;
+            }
+            else
+            {
+                request.ImmoOff = true;
+            }
+
             return true;
         }
 
@@ -2037,6 +2124,7 @@ namespace Ecuflash
                 return false;
             }
 
+            IReadOnlyList<string> files = Trailing(positionals, 3);
             if (read)
             {
                 if (request.NoVerify)
@@ -2045,15 +2133,8 @@ namespace Ecuflash
                     return false;
                 }
 
-                if (request.InputPath != null)
+                if (!TakeOneFile(files, "An EEPROM read needs FILE.", "An EEPROM read takes one FILE.", out request.OutputPath, out error))
                 {
-                    error = "An EEPROM read does not take -i.";
-                    return false;
-                }
-
-                if (request.OutputPath == null)
-                {
-                    error = "An EEPROM read needs -o eeprom.bin.";
                     return false;
                 }
 
@@ -2061,15 +2142,8 @@ namespace Ecuflash
             }
             else
             {
-                if (request.OutputPath != null)
+                if (!TakeOneFile(files, "An EEPROM write needs FILE.", "An EEPROM write takes one FILE.", out request.InputPath, out error))
                 {
-                    error = "An EEPROM write does not take -o.";
-                    return false;
-                }
-
-                if (request.InputPath == null)
-                {
-                    error = "An EEPROM write needs -i eeprom.bin.";
                     return false;
                 }
 
@@ -2081,10 +2155,10 @@ namespace Ecuflash
 
         static bool Accept(Request request, out string? error)
         {
-            bool eepromCommand = request.ImmoOff || request.EepromRead || request.EepromWrite;
+            bool eepromCommand = request.ImmoOff || request.LockoutClear || request.EepromRead || request.EepromWrite;
             if ((request.EepromPart != null) && !eepromCommand)
             {
-                error = "An EEPROM part applies to bootmode immo off, eeprom read, or eeprom write.";
+                error = "An EEPROM part applies to bootmode immo off, lockout clear, eeprom read, or eeprom write.";
                 return false;
             }
 
@@ -2094,7 +2168,7 @@ namespace Ecuflash
 
         static string CommandError()
         {
-            return "Pass usb, layouts, or kwp or bootmode, then info, verify, reset, read, write, dtc, or immo.";
+            return "Pass usb, layouts, or kwp or bootmode, then info, verify, reset, read, write, dtc, immo, or lockout.";
         }
 
         static bool BeginBootmode(List<string> positionals, Request request, string kwpError, out string? error)
@@ -2122,9 +2196,9 @@ namespace Ecuflash
                 return false;
             }
 
-            if ((request.InputPath != null) || (request.OutputPath != null) || request.NoVerify || (request.EepromPart != null))
+            if ((Trailing(positionals, 2).Count != 0) || request.NoVerify || (request.EepromPart != null))
             {
-                error = "reset does not take -i, -o, --no-verify, or an EEPROM part.";
+                error = "reset does not take a file, --no-verify, or an EEPROM part.";
                 return false;
             }
 
@@ -2139,10 +2213,13 @@ namespace Ecuflash
                 return false;
             }
 
-            error = request.NoVerify ? "verify does not take --no-verify." : null
-                ?? (request.OutputPath != null ? "verify does not take -o." : null)
-                ?? (request.InputPath == null ? "verify needs -i image.bin." : null);
-            if (error != null)
+            if (request.NoVerify)
+            {
+                error = "verify does not take --no-verify.";
+                return false;
+            }
+
+            if (!TakeOneFile(Trailing(positionals, 2), "verify needs FILE.", "verify takes one FILE.", out request.InputPath, out error))
             {
                 return false;
             }
@@ -2169,12 +2246,6 @@ namespace Ecuflash
         static bool ParseInfo(List<string> positionals, Request request, out string? error)
         {
             error = null;
-            if (!positionals[1].Equals("info", StringComparison.OrdinalIgnoreCase))
-            {
-                error = CommandError();
-                return false;
-            }
-
             if (positionals[0].Equals("kwp", StringComparison.OrdinalIgnoreCase))
             {
                 request.Kwp = true;
@@ -2191,9 +2262,14 @@ namespace Ecuflash
                 return false;
             }
 
-            if ((request.InputPath != null) || (request.LayoutName != null) || request.NoVerify || request.Force)
+            if ((request.LayoutName != null) || request.NoVerify || request.Force)
             {
-                error = "info does not take -i, --layout, --no-verify, or --force.";
+                error = "info does not take --layout, --no-verify, or --force.";
+                return false;
+            }
+
+            if (!TakeOptionalOutput(Trailing(positionals, 2), request, "info", out error))
+            {
                 return false;
             }
 
@@ -2203,9 +2279,7 @@ namespace Ecuflash
 
         static bool HasFlashOption(Request request)
         {
-            return (request.InputPath != null)
-                || (request.OutputPath != null)
-                || (request.LayoutName != null)
+            return (request.LayoutName != null)
                 || request.HasBaud
                 || request.UsbIndex.HasValue
                 || request.Slow
@@ -2220,21 +2294,22 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash usb");
             writer.WriteLine("       ecuflash layouts");
             writer.WriteLine("       ecuflash --layout");
-            writer.WriteLine("       ecuflash kwp info [-o FILE]");
-            writer.WriteLine("       ecuflash kwp dtc read [-o FILE]");
+            writer.WriteLine("       ecuflash kwp info [FILE]");
+            writer.WriteLine("       ecuflash kwp dtc read [FILE]");
             writer.WriteLine("       ecuflash kwp dtc clear");
-            writer.WriteLine("       ecuflash bootmode info [-o FILE]");
-            writer.WriteLine("       ecuflash bootmode immo off [--95040|--95P08|--95080|--95160] [-o FILE]");
-            writer.WriteLine("       ecuflash bootmode eeprom read [--95040|--95P08|--95080|--95160] -o FILE");
-            writer.WriteLine("       ecuflash bootmode eeprom write [--95040|--95P08|--95080|--95160] -i FILE");
-            writer.WriteLine("       ecuflash bootmode verify -i FILE");
+            writer.WriteLine("       ecuflash bootmode info [FILE]");
+            writer.WriteLine("       ecuflash bootmode immo off [--95040|--95P08|--95080|--95160] [FILE]");
+            writer.WriteLine("       ecuflash bootmode lockout clear [--95040|--95P08|--95080|--95160] [FILE]");
+            writer.WriteLine("       ecuflash bootmode eeprom read [--95040|--95P08|--95080|--95160] FILE");
+            writer.WriteLine("       ecuflash bootmode eeprom write [--95040|--95P08|--95080|--95160] FILE");
+            writer.WriteLine("       ecuflash bootmode verify FILE");
             writer.WriteLine("       ecuflash bootmode reset");
-            writer.WriteLine("       ecuflash kwp read full [--layout NAME] -o FILE");
-            writer.WriteLine("       ecuflash kwp read diff -i FILE -o FILE");
-            writer.WriteLine("       ecuflash kwp write <full|diff> -i FILE");
-            writer.WriteLine("       ecuflash bootmode read full -o FILE");
-            writer.WriteLine("       ecuflash bootmode read diff -i FILE -o FILE");
-            writer.WriteLine("       ecuflash bootmode write <full|diff> -i FILE");
+            writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
+            writer.WriteLine("       ecuflash kwp read diff BASE OUT");
+            writer.WriteLine("       ecuflash kwp write <full|diff> FILE");
+            writer.WriteLine("       ecuflash bootmode read full FILE");
+            writer.WriteLine("       ecuflash bootmode read diff BASE OUT");
+            writer.WriteLine("       ecuflash bootmode write <full|diff> FILE");
         }
 
         static void Help(TextWriter writer)
@@ -2243,35 +2318,35 @@ namespace Ecuflash
             writer.WriteLine();
             writer.WriteLine("A write erases sectors as part of the write. There is no erase command.");
             writer.WriteLine("Boot-mode commands need the ECU already in boot mode.");
+            writer.WriteLine("File arguments come after the command words. Role depends on the command.");
             writer.WriteLine();
             writer.WriteLine("Commands:");
             Command(writer, "usb", "Print each FTDI or CH340 device as index, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
-            Command(writer, "kwp info", "Read ECU identification. -o writes the same lines to a file.");
-            Command(writer, "kwp dtc read", "Read diagnostic trouble codes. -o writes the same lines to a file.");
+            Command(writer, "kwp info", "Read ECU identification. An optional FILE writes the same lines.");
+            Command(writer, "kwp dtc read", "Read diagnostic trouble codes. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc clear", "Clear diagnostic information.");
-            Command(writer, "bootmode info", "Read device, bus, and flash layout. -o writes the same lines to a file.");
+            Command(writer, "bootmode info", "Read device, bus, and flash layout. An optional FILE writes the same lines.");
             Command(writer, "bootmode immo off", "Read the EEPROM, set immo off, save a backup, and write it back.");
-            Command(writer, "bootmode eeprom read", "Read the physical EEPROM. Requires -o. Does not write the chip.");
-            Command(writer, "bootmode eeprom write", "Write -i to the physical EEPROM. Asks before connecting.");
-            Command(writer, "bootmode verify", "Checksum each sector of -i. Does not read or write the chip.");
+            Command(writer, "bootmode lockout clear", "Read the EEPROM, clear lockout, save a backup, and write it back.");
+            Command(writer, "bootmode eeprom read", "Read the physical EEPROM to FILE. Does not write the chip.");
+            Command(writer, "bootmode eeprom write", "Write FILE to the physical EEPROM. Asks before connecting.");
+            Command(writer, "bootmode verify", "Checksum each sector of FILE. Does not read or write the chip.");
             Command(writer, "bootmode reset", "Software reset, then close the port. The boot pin chooses what starts.");
-            Command(writer, "kwp read full", "Read the layout, or the M5.9.2 calibration. Requires -o.");
-            Command(writer, "kwp read diff", "Read sectors that differ from -i. Requires -i and -o.");
-            Command(writer, "kwp write full", "Write every sector from -i.");
-            Command(writer, "kwp write diff", "Write sectors that differ from -i.");
-            Command(writer, "bootmode read full", "Read the chip.");
-            Command(writer, "bootmode read diff", "Read sectors that differ from -i.");
-            Command(writer, "bootmode write full", "Write -i.");
-            Command(writer, "bootmode write diff", "Write sectors that differ from -i.");
+            Command(writer, "kwp read full", "Read the layout, or the M5.9.2 calibration, to FILE.");
+            Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
+            Command(writer, "kwp write full", "Write every sector from FILE.");
+            Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
+            Command(writer, "bootmode read full", "Read the chip to FILE.");
+            Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
+            Command(writer, "bootmode write full", "Write FILE.");
+            Command(writer, "bootmode write diff", "Write sectors that differ from FILE.");
             writer.WriteLine("Options:");
             Option(writer, "-h, -?", "print the usage and exit");
             Option(writer, "--help", "print this help and exit");
             Option(writer, "-V, --version", "print the build version and exit");
             Option(writer, "-v..., --verbose", "more stderr detail (USER, LOG, DEV)");
             Option(writer, "-d, --debug", "print TRACE protocol detail on stderr");
-            Option(writer, "-i FILE", "flash or EEPROM image to write, or the file a diff read or verify compares");
-            Option(writer, "-o FILE", "file a flash or EEPROM read saves, or the info, DTC, or immo-off lines");
             Option(writer, "--layout [NAME]", "layout basename or 1m, 512k, 256k; no NAME lists them");
             Option(writer, "--usb N", "device index from usb; one device is used if omitted");
             Option(writer, "--baud RATE", "KWP session baud, or the boot-mode baud");
@@ -2280,7 +2355,7 @@ namespace Ecuflash
             Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part; default 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
             writer.WriteLine();
-            writer.WriteLine("Output: command product lines go to stdout (or -o). Errors, progress, prompts,");
+            writer.WriteLine("Output: command product lines go to stdout (or FILE). Errors, progress, prompts,");
             writer.WriteLine("and -v/-d detail go to stderr. Default stderr is quiet except errors and progress.");
             writer.WriteLine("-v shows USER status; -vv adds LOG; -vvv adds DEV; -d adds TRACE.");
             writer.WriteLine();
@@ -2423,6 +2498,7 @@ namespace Ecuflash
             public bool DtcRead;
             public bool DtcClear;
             public bool ImmoOff;
+            public bool LockoutClear;
             public bool EepromRead;
             public bool EepromWrite;
             public string? EepromPart;

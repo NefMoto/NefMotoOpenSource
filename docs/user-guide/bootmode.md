@@ -78,7 +78,7 @@ FTDI and CH340 are equivalent for KWP. Bootmode is where CH340 baud caveats belo
 - Baud as above
 - **Connect Boot Mode**
 
-Then **KWP2000 Info** → **Read ECU Info** (device ID, CPU family, SYSCON / BUSCON / ADDRSEL, memory status). `ecuflash bootmode info` prints the same entries. `-o` writes those lines to a file. See [Flashing — Command line](flashing.md#command-line).
+Then **KWP2000 Info** → **Read ECU Info** (device ID, CPU family, SYSCON / BUSCON / ADDRSEL, memory status). `ecuflash bootmode info` prints the same entries. A trailing FILE writes those lines to a file. See [Flashing — Command line](flashing.md#command-line).
 
 ## Flash
 
@@ -86,7 +86,7 @@ On **Flashing**, the layout combo is **disabled**. Layout comes from the flash d
 
 - **Full Read Flash** / **Full Write Flash**
 - **Diff Read Flash** / **Diff Write Flash** skip a sector whose checksum matches the loaded file. The routine is uploaded to `0xF840`. A bootmode read sends no `0xC5`
-- **Verify Checksums**, while connected, checksums each sector against the loaded file. Sector bytes are not read. A differing sector is named. Nothing is saved. `ecuflash bootmode verify -i` runs the same check
+- **Verify Checksums**, while connected, checksums each sector against the loaded file. Sector bytes are not read. A differing sector is named. Nothing is saved. `ecuflash bootmode verify FILE` runs the same check
 - **`ecuflash bootmode reset`** sends command `0x32` and closes the port. It does not connect again. The boot pin is sampled on that reset. Held, the chip waits for the loader. Released, the chip starts from flash
 - **Verify Write** — checked, each programmed sector is checksummed after the write. Unchecked, a bootmode write does not checksum. A matching sector is still skipped before erase
 - **Verify Read** — checked, each transferred sector is checksummed after the read. Unchecked, a bootmode read does not checksum
@@ -150,9 +150,11 @@ A ME7.1.1 P6.3 session also holds P6.4 low, and releases it high when the read o
 - **Reset Lockout** sets `0x1EC`–`0x1ED` and `0x1FC`–`0x1FD` to `00 00`. The `P0602` flag and counters stay. Page 30 and page 31 checksums are corrected when those bytes change.
 - **Clear P0602** clears bit 7 at `0x1E8` and `0x1F8`. **Set P0602** sets that bit. Other bits, counters, and lockout bytes stay. Page 30 and page 31 checksums are corrected when those bytes change.
 
-`ecuflash bootmode eeprom read -o eeprom.bin` reads the chip and saves that file. It does not write. `ecuflash bootmode eeprom write -i eeprom.bin` writes that file and asks before connecting. The same part flags apply. The file length must match the part, and the write does not change checksums.
+`ecuflash bootmode eeprom read eeprom.bin` reads the chip and saves that file. It does not write. `ecuflash bootmode eeprom write eeprom.bin` writes that file and asks before connecting. The same part flags apply. The file length must match the part, and the write does not change checksums.
 
-`ecuflash bootmode immo off` reads the chip, sets those immo bytes, saves the previous image, and writes the chip. The default preset is `95040` on P4.7. `--95P08`, `--95080`, and `--95160` select those parts on P6.3. The part letters are not case sensitive. `--95040` is the default part. `-o` chooses the backup. An existing file is left in place and the chip is not written. See [Flashing — Command line](flashing.md#command-line).
+`ecuflash bootmode immo off` reads the chip, sets those immo bytes, saves the previous image, and writes the chip. The default preset is `95040` on P4.7. `--95P08`, `--95080`, and `--95160` select those parts on P6.3. The part letters are not case sensitive. `--95040` is the default part. A trailing FILE chooses the backup. An existing file is left in place and the chip is not written. See [Flashing — Command line](flashing.md#command-line).
+
+`ecuflash bootmode lockout clear` reads the chip, clears those lockout bytes, saves the previous image, and writes the chip. The same part flags apply. A trailing FILE chooses the backup. An existing file is left in place and the chip is not written. If the lockout bytes are already `00 00`, the chip is not written. See [Flashing — Command line](flashing.md#command-line).
 
 ## Next
 
