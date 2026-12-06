@@ -91,6 +91,56 @@ namespace NefMotoOpenSource.Tests
             Assert.Contains("129E", status);
         }
 
+        [Fact]
+        public void PrepareImage_corrects_an_unmarked_m59_byte_sum()
+        {
+            byte[] image = M59Image();
+            image[0xBF00] = 0xFF;
+            image[0xBF01] = 0xFF;
+
+            string status = FirstWakeFlashCodec.PrepareImage(image);
+
+            Assert.Equal(0x00, image[0xBF00]);
+            Assert.Equal(0x01, image[0xBF01]);
+            Assert.Equal(0xFF, image[0]);
+            Assert.Equal(0xFF, image[0x400]);
+            Assert.Contains("0001", status);
+        }
+
+        [Fact]
+        public void PrepareImage_leaves_a_matching_m59_byte_sum()
+        {
+            byte[] image = M59Image();
+            image[0xBF00] = 0x00;
+            image[0xBF01] = 0x01;
+            Array.Fill(image, (byte)0xFF, 0, 0x200);
+            Array.Fill(image, (byte)0xFF, 0x400, 0x100);
+            byte[] before = (byte[])image.Clone();
+
+            string status = FirstWakeFlashCodec.PrepareImage(image);
+
+            Assert.Equal(before, image);
+            Assert.Contains("already matched", status);
+        }
+
+        [Fact]
+        public void PrepareImage_marker_still_owns_the_summary_word()
+        {
+            byte[] image = M59Image();
+            image[0x6900] = 0x00;
+            image[0x6901] = (byte)'i';
+            image[0x6902] = 0x01;
+            image[0xBF02] = 0x12;
+            image[0xBF03] = 0x34;
+
+            FirstWakeFlashCodec.PrepareImage(image);
+
+            Assert.Equal(0x12, image[0xBF00]);
+            Assert.Equal(0x9E, image[0xBF01]);
+            Assert.Equal(0x00, image[0xBF04]);
+            Assert.Equal(0x6A, image[0xBF05]);
+        }
+
         [Theory]
         [InlineData(0u, "14")]
         [InlineData(9600u, "14")]
@@ -127,6 +177,15 @@ namespace NefMotoOpenSource.Tests
         public void Erase_request_uses_the_known_trailer()
         {
             Assert.Equal("C400000003FFFF0001010A81FE", Bytes(FirstWakeFlashCodec.EraseRequest(0, 0x3FFFF)));
+        }
+
+        private static byte[] M59Image()
+        {
+            byte[] image = new byte[0x40000];
+            image[0x200] = 0x01;
+            byte[] family = System.Text.Encoding.ASCII.GetBytes("M5.92");
+            Buffer.BlockCopy(family, 0, image, 0xBF40, family.Length);
+            return image;
         }
 
         private static string Bytes(byte[] data)

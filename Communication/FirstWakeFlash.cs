@@ -95,8 +95,9 @@ namespace Communication
             return new byte[] { (limit >= (uint)KWP2000BaudRates.BAUD_38400) ? FastSpeed : SlowSpeed };
         }
 
-        // Zeros 0x000-0x1FF and 0x400-0x4FF, then fixes the calibration word at
-        // 0xBF04 and the summary word at 0xBF00 when a marker is present.
+        // Zeros 0x000-0x1FF and 0x400-0x4FF. A calibration marker fixes the
+        // word at 0xBF04 and the summary at 0xBF00. An unmarked 128KB or 256KB
+        // image whose ident names M3.8 or M5.9 gets the byte sum at 0xBF00.
         public static string PrepareImage(byte[] image)
         {
             if ((image == null) || (image.Length < 0xBF06))
@@ -116,13 +117,18 @@ namespace Communication
                 image[i] = 0xFF;
             }
 
-            bool marked = ((image[0x6900] == 0x00) && (image[0x6901] == (byte)'i'))
-                || ((image[0x7400] == 0x00) && (image[0x7401] == (byte)'t'))
-                || ((image[0x6C00] == 0x00) && (image[0x6C01] == (byte)'l'));
-
-            if (!marked)
+            if (!HasCalibrationMarker(image))
             {
-                return "No calibration marker at 0x6900, 0x7400, or 0x6C00. Checksums were left unchanged.";
+                if (!IsM38OrM59Image(image))
+                {
+                    return "No calibration marker at 0x6900, 0x7400, or 0x6C00. Checksums were left unchanged.";
+                }
+
+                ushort byteSum = M38M59ByteSum(image);
+                bool same = (image[0xBF00] == (byte)(byteSum >> 8)) && (image[0xBF01] == (byte)byteSum);
+                image[0xBF00] = (byte)(byteSum >> 8);
+                image[0xBF01] = (byte)byteSum;
+                return "Byte sum " + byteSum.ToString("X4") + (same ? " already matched." : ".");
             }
 
             uint sum = 0;
@@ -140,6 +146,83 @@ namespace Communication
             image[0xBF01] = (byte)summary;
 
             return "Calibration checksum " + sum.ToString("X4") + ", summary " + summary.ToString("X4") + ".";
+        }
+
+        private static bool HasCalibrationMarker(byte[] image)
+        {
+            return ((image[0x6900] == 0x00) && (image[0x6901] == (byte)'i'))
+                || ((image[0x7400] == 0x00) && (image[0x7401] == (byte)'t'))
+                || ((image[0x6C00] == 0x00) && (image[0x6C01] == (byte)'l'));
+        }
+
+        // 128KB or 256KB whose ident block names M3.8 or M5.9.
+        private static bool IsM38OrM59Image(byte[] image)
+        {
+            if ((image.Length != 0x20000) && (image.Length != 0x40000))
+            {
+                return false;
+            }
+
+            string ident = System.Text.Encoding.ASCII.GetString(image, 0xBF06, 0xBF7A - 0xBF06);
+            return (ident.IndexOf("M3.8", StringComparison.Ordinal) >= 0)
+                || (ident.IndexOf("M5.9", StringComparison.Ordinal) >= 0);
+        }
+
+        // ADD RWF4,#imm16 just after the compare with #0x1F00.
+        // 0x0120 skips the vectors through 0x201F. 0x0100 stops at 0x2000.
+        private static int M38M59HoleEnd(byte[] image)
+        {
+            for (int i = 0; i + 8 < image.Length; i++)
+            {
+                if ((image[i] != 0x00) || (image[i + 1] != 0x1F))
+                {
+                    continue;
+                }
+
+                int limit = Math.Min(i + 12, image.Length - 3);
+                for (int j = i + 2; j < limit; j++)
+                {
+                    if ((image[j] != 0x65) || (image[j + 3] != 0xF4))
+                    {
+                        continue;
+                    }
+
+                    int imm = image[j + 1] | (image[j + 2] << 8);
+                    if ((imm == 0x100) || (imm == 0x120))
+                    {
+                        return 0x1F00 + imm;
+                    }
+                }
+            }
+
+            return 0x2020;
+        }
+
+        // Base bank through 0xBEFF, then 16KB windows from 0xC000.
+        // 256KB uses 12 windows. 128KB uses 5.
+        private static ushort M38M59ByteSum(byte[] image)
+        {
+            int holeEnd = M38M59HoleEnd(image);
+            int upper = 0xC000 + ((image.Length == 0x40000) ? 12 : 5) * 0x4000;
+            uint sum = 0;
+            for (int addr = 0x200; addr < 0xBF00; addr++)
+            {
+                if (((addr >= 0x0400) && (addr < 0x0500))
+                    || ((addr >= 0x1B00) && (addr < 0x1C00))
+                    || ((addr >= 0x1F00) && (addr < holeEnd)))
+                {
+                    continue;
+                }
+
+                sum += image[addr];
+            }
+
+            for (int addr = 0xC000; addr < upper; addr++)
+            {
+                sum += image[addr];
+            }
+
+            return (ushort)(sum & 0xFFFF);
         }
 
         public static byte[] Compress(byte[] source)
