@@ -589,6 +589,7 @@ namespace ECUFlasher
 
         private void ReadAllECUIdentificationInfo(KWP2000DiagnosticSessionType sessionType)
         {
+            App.LogPercentComplete = false;
             App.OperationInProgress = true;
             App.PercentOperationComplete = -1.0f;
 
@@ -609,34 +610,41 @@ namespace ECUFlasher
             //UI should occur on the UI thread...
             Dispatcher.Invoke((Action)(() =>
             {
-                operation.CompletedOperationEvent -= this.ReadAllECUIdentificationInfoCompleted;
-
-                if (success)
+                try
                 {
-                    var readInfoOperation = operation as ReadAllECUIdentificationOptionsOperation;
+                    operation.CompletedOperationEvent -= this.ReadAllECUIdentificationInfoCompleted;
 
-                    var newECUInfo = new ObservableCollection<KWP2000IdentificationOptionValue>();
-
-                    foreach (var identOption in readInfoOperation.ECUInfo.IdentOptionData.Keys)
+                    if (success)
                     {
-                        KWP2000IdentificationOptionValue identOptionValue;
-                        if (readInfoOperation.ECUInfo.GetIdentificationOptionValue(identOption, out identOptionValue))
+                        var readInfoOperation = operation as ReadAllECUIdentificationOptionsOperation;
+
+                        var newECUInfo = new ObservableCollection<KWP2000IdentificationOptionValue>();
+
+                        foreach (var identOption in readInfoOperation.ECUInfo.IdentOptionData.Keys)
                         {
-                            newECUInfo.Add(identOptionValue);
+                            KWP2000IdentificationOptionValue identOptionValue;
+                            if (readInfoOperation.ECUInfo.GetIdentificationOptionValue(identOption, out identOptionValue))
+                            {
+                                newECUInfo.Add(identOptionValue);
+                            }
                         }
+
+                        ECUInfo = newECUInfo;
+
+                        DisplayReadECUInfo(readInfoOperation.ECUInfo);
+                    }
+                    else
+                    {
+                        App.DisplayStatusMessage("Reading all ECU info failed.", StatusMessageType.USER);
                     }
 
-                    ECUInfo = newECUInfo;
-
-                    DisplayReadECUInfo(readInfoOperation.ECUInfo);
+                    App.PercentOperationComplete = 100.0f;
+                    App.OperationInProgress = false;
                 }
-                else
+                finally
                 {
-                    App.DisplayStatusMessage("Reading all ECU info failed.", StatusMessageType.USER);
+                    App.LogPercentComplete = true;
                 }
-
-                App.PercentOperationComplete = 100.0f;
-                App.OperationInProgress = false;
             }), null);
         }
 

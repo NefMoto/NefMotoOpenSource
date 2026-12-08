@@ -1636,14 +1636,13 @@ namespace ECUFlasher
                 App.DisplayUserPrompt(failureTitle, statusMessage, UserPromptType.OK);
             }
 
-            App.CurrentOperation = null;
-            App.OperationInProgress = false;
-
             if (success)
             {
-                // Set after the operation ends, so App does not log a "100% complete." line.
-                App.PercentOperationComplete = 100.0f;
+                App.SetPercentBar(100.0f);
             }
+
+            App.CurrentOperation = null;
+            App.OperationInProgress = false;
         }
 
         private bool TrySaveBytes(byte[] data, string title, string defaultName, string savedKind, out string path)

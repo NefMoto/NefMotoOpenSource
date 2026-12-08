@@ -698,23 +698,30 @@ namespace ECUFlasher
         }
         private Operation _CurrentOperation = null;
 
+        public bool LogPercentComplete { get; set; } = true;
+
+        public void SetPercentBar(float value)
+        {
+            if (mPercentComplete == value)
+            {
+                return;
+            }
+
+            mPercentComplete = value;
+            OnPropertyChanged(new PropertyChangedEventArgs("PercentOperationComplete"));
+        }
+
         public float PercentOperationComplete
         {
             get { return mPercentComplete; }
             set
             {
-                if (mPercentComplete != value)
+                if ((mPercentComplete != value) && LogPercentComplete && OperationInProgress && (Math.Floor(value) > Math.Floor(mPercentComplete)))
                 {
-                    float oldPercentComplete = mPercentComplete;
-                    mPercentComplete = value;
-
-                    if (OperationInProgress && (Math.Floor(PercentOperationComplete) > Math.Floor(oldPercentComplete)))
-                    {
-                        DisplayStatusMessage(PercentOperationComplete.ToString("f0") + "% complete.", StatusMessageType.USER);
-                    }
-
-                    OnPropertyChanged(new PropertyChangedEventArgs("PercentOperationComplete"));
+                    DisplayStatusMessage(value.ToString("f0") + "% complete.", StatusMessageType.USER);
                 }
+
+                SetPercentBar(value);
             }
         }
         private float mPercentComplete;

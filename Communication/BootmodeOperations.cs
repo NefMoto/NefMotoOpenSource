@@ -377,7 +377,7 @@ namespace Communication
 
                         if (compared == RangeCompare.Kind.Match)
                         {
-                            CommInterface.DisplayStatusMessage($"Checksum matches, skipping read of sector {blockIndex}.", StatusMessageType.USER);
+                            CommInterface.DisplayStatusMessage($"Checksum matches, skipping read of sector {blockIndex}.", StatusMessageType.PROGRESS);
                             Take(block.RawData, blockSize);
                             continue;
                         }
@@ -668,7 +668,7 @@ namespace Communication
 
                         if (compared == RangeCompare.Kind.Match)
                         {
-                            CommInterface.DisplayStatusMessage($"Checksum matches, skipping erase of sector {sectorIndex}.", StatusMessageType.USER);
+                            CommInterface.DisplayStatusMessage($"Checksum matches, skipping erase of sector {sectorIndex}.", StatusMessageType.PROGRESS);
                             mBytesWritten += sectorSize;
                             UpdateProgress();
                             mNumSuccessfullyFlashedSectors++;

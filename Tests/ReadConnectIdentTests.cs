@@ -34,6 +34,7 @@ namespace NefMotoOpenSource.Tests
             List<string> lines = info.OptionLines(out bool ramProgram);
 
             Assert.False(ramProgram);
+            Assert.Contains(lines, line => line.StartsWith("0x9C, Flash Status:", StringComparison.Ordinal));
             Assert.Contains("\tEngine is running", lines);
             Assert.Contains("\tImmobilizer not authenticated", lines);
             Assert.Contains("\tSecurity lockout countdown is running", lines);

@@ -32,8 +32,10 @@ namespace Ecuflash
         const uint DefaultKwpBaud = 124800;
         const uint DefaultBootmodeBaud = 57600;
         const int OperationWaitMinutes = 60;
+        const int PercentColumns = 4;
 
         static readonly object LogLock = new object();
+        static bool PercentOnLine;
         static readonly uint[] KnownBaudRates = { 9600, 10400, 38400, 52800, 124800 };
         static bool Force;
         static int Verbosity;
@@ -1093,20 +1095,9 @@ namespace Ecuflash
             Progress(status);
             using var done = new ManualResetEvent(false);
             bool operationSucceeded = false;
-            Operation.PercentCompleteDelegate? percentHandler = null;
             if (showPercent)
             {
-                float lastPercentFloor = -1.0f;
-                percentHandler = percentComplete =>
-                {
-                    float floor = (float)Math.Floor(percentComplete);
-                    if (floor > lastPercentFloor)
-                    {
-                        lastPercentFloor = floor;
-                        Progress(floor.ToString("f0") + "%");
-                    }
-                };
-                operation.PercentCompletedEvent += percentHandler;
+                operation.PercentCompletedEvent += WritePercent;
             }
             operation.CompletedOperationEvent += (op, success) =>
             {
@@ -1122,9 +1113,9 @@ namespace Ecuflash
 
             operation.Start();
             bool finished = done.WaitOne(TimeSpan.FromMinutes(OperationWaitMinutes));
-            if (percentHandler != null)
+            if (showPercent)
             {
-                operation.PercentCompletedEvent -= percentHandler;
+                operation.PercentCompletedEvent -= WritePercent;
             }
 
             if (finished)
@@ -2454,7 +2445,30 @@ namespace Ecuflash
         {
             lock (LogLock)
             {
+                if (PercentOnLine)
+                {
+                    Console.Error.Write('\r');
+                    if (message.Length < PercentColumns)
+                    {
+                        message = message.PadRight(PercentColumns);
+                    }
+
+                    PercentOnLine = false;
+                }
+
                 Console.Error.WriteLine(message);
+            }
+        }
+
+        static void WritePercent(float percentComplete)
+        {
+            string text = (Math.Floor(percentComplete).ToString("f0") + "%").PadRight(PercentColumns);
+            lock (LogLock)
+            {
+                Console.Error.Write('\r');
+                Console.Error.Write(text);
+                Console.Error.Flush();
+                PercentOnLine = true;
             }
         }
 

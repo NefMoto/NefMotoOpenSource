@@ -700,7 +700,7 @@ namespace Communication
                     ramProgram = true;
                 }
 
-                lines.Add("\t0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
+                lines.Add("0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
                 byte[] status = IdentOptionData[identOption];
                 if ((identOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
                     && (status != null)

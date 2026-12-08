@@ -1604,7 +1604,7 @@ namespace Communication
 
                         if (OnlyReadRequiredSectors)
                         {
-                            CommInterface.DisplayStatusMessage("Flash checksum matches, reading flash data is unnecessary, skipping read.", StatusMessageType.USER);
+                            CommInterface.DisplayStatusMessage("Flash checksum matches, reading flash data is unnecessary, skipping read.", StatusMessageType.PROGRESS);
                             currentBlockFinished = true;
                         }
                         else
@@ -2563,7 +2563,7 @@ namespace Communication
 
                                 if (OnlyFlashRequiredSectors && !mCurrentBlock.mFlashingIsRequired)
                                 {
-                                    CommInterface.DisplayStatusMessage("Flash checksum matches new data, flashing is unnecessary, skipping.", StatusMessageType.USER);
+                                    CommInterface.DisplayStatusMessage("Flash checksum matches new data, flashing is unnecessary, skipping.", StatusMessageType.PROGRESS);
 
                                     mCurrentBlock.mFlashComplete = true;
                                     mCurrentBlock.mFlashSuccessful = true;
