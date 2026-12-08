@@ -462,9 +462,12 @@ namespace Communication
             }
         }
 
+        uint mBootBaud;
+
         public bool OpenConnection(uint baudRate)
         {
             bool success = false;
+            mBootBaud = baudRate;
 
             if (ConnectionStatus == ConnectionStatusType.CommunicationTerminated)
             {
@@ -614,6 +617,10 @@ namespace Communication
                         if (data[i] != echoData[i])
                         {
                             DisplayStatusMessage($"Echo error: sent 0x{data[i]:X2}, received 0x{echoData[i]:X2} at position {i}", StatusMessageType.LOG);
+                            if ((data.Length == 1) && (data[0] == 0))
+                            {
+                                DisplayStatusMessage("Hello echo was 0x" + echoData[i].ToString("X2") + ", not the cable echo 0x00.", StatusMessageType.DEV);
+                            }
                             return false;
                         }
                     }
@@ -621,6 +628,10 @@ namespace Communication
                 else
                 {
                     DisplayStatusMessage($"Echo error: expected {data.Length} bytes, received {numEchoBytesRead}", StatusMessageType.LOG);
+                    if (numEchoBytesRead > 0)
+                    {
+                        DisplayStatusMessage("Echo bytes: " + BitConverter.ToString(echoData, 0, (int)numEchoBytesRead).Replace("-", " "), StatusMessageType.DEV);
+                    }
                     return false;
                 }
             }
@@ -677,146 +688,14 @@ namespace Communication
             if (numBytesRead != numBytes)
             {
                 DisplayStatusMessage($"ReceiveBytes: [VERIFY] FAILED got {numBytesRead}/{numBytes} in {totalDeadline.ElapsedMilliseconds}ms (timeout={readTimeout}ms, device={mCommunicationDevice.Type})", StatusMessageType.LOG);
+                if (numBytesRead > 0)
+                {
+                    DisplayStatusMessage("ReceiveBytes partial: " + BitConverter.ToString(data, 0, (int)numBytesRead).Replace("-", " "), StatusMessageType.DEV);
+                }
                 data = null;
                 return false;
             }
 
-            return true;
-        }
-
-        bool UploadBootstrapLoader(byte[] loaderProgram, out byte deviceID)
-        {
-            Debug.Assert(loaderProgram.Length == 32);
-            const int NUM_CONNECTION_ATTEMPTS = 3;
-
-            deviceID = 0;
-
-            DisplayStatusMessage("Starting bootstrap loader upload.", StatusMessageType.PROGRESS);
-
-            uint connectionCount = 0;
-            byte[] deviceIDData = null;
-
-            while ((connectionCount < NUM_CONNECTION_ATTEMPTS) && (deviceIDData == null))
-            {
-                byte[] zeroByte = { 0 };
-                if (SendBytes(zeroByte))
-                {
-                    DisplayStatusMessage("Sent bootstrap init zero byte.", StatusMessageType.LOG);
-                }
-                else
-                {
-                    DisplayStatusMessage("Bootstrap loader upload failed. Failed to send init zero byte.", StatusMessageType.ERROR);
-                    return false;
-                }
-
-                var deviceIDWaitTime = new Stopwatch();
-                deviceIDWaitTime.Start();
-
-                do
-                {
-                    if (!ReceiveBytes(1, out deviceIDData))
-                    {
-                        deviceIDData = null;
-                    }
-                } while ((deviceIDData == null) && (deviceIDWaitTime.ElapsedMilliseconds < 2000));
-
-                connectionCount++;
-            }
-
-            if (deviceIDData != null)
-            {
-                DisplayStatusMessage("Received device ID response for init zero byte.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootstrap loader upload failed. Failed to receive device ID response for init zero byte.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            deviceID = deviceIDData[0];
-
-            if (SendBytes(loaderProgram))
-            {
-                DisplayStatusMessage("Successfully uploaded bootstrap loader.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootstrap loader upload failed. Failed to send bootstrap loader data.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            return true;
-        }
-
-        bool UploadMiniMonBootstrapLoader(byte[] loaderProgram, out byte deviceID)
-        {
-            if (UploadBootstrapLoader(loaderProgram, out deviceID))
-            {
-                byte[] loaderResult;
-                if (ReceiveBytes(1, out loaderResult) && (loaderResult[0] == (byte)CommunicationConstants.I_LOADER_STARTED))
-                {
-                    DisplayStatusMessage("Received bootstrap loader started status message.", StatusMessageType.LOG);
-
-                    return true;
-                }
-                else
-                {
-                    DisplayStatusMessage("Failed to receive bootstrap loader started status message.", StatusMessageType.ERROR);
-                }
-            }
-
-            DisplayStatusMessage("UploadBootstrapLoader: failed after retries or invalid response", StatusMessageType.LOG);
-            return false;
-        }
-
-        bool UploadMiniMonProgram(byte[] miniMonProgram)
-        {
-            DisplayStatusMessage("Starting upload of bootmode runtime.", StatusMessageType.PROGRESS);
-
-            if (SendBytes(miniMonProgram))
-            {
-                DisplayStatusMessage("Uploaded bootmode runtime data.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootmode runtime upload failed. Failed to send bootmode runtime data.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            byte[] autoBaudPattern = { 0x55 };
-            if (SendBytes(autoBaudPattern))
-            {
-                DisplayStatusMessage("Sent baud rate detection byte.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootmode runtime upload failed. Failed to send baud rate detection byte.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            byte[] autoBaudAck;
-            if (ReceiveBytes(1, out autoBaudAck) && (autoBaudAck[0] == (byte)CommunicationConstants.I_AUTOBAUD_ACKNOWLEDGE))
-            {
-                DisplayStatusMessage("Received baud rate detection response message.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootmode runtime upload failed. Failed to receive baud rate detection response message.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            byte[] programStatus;
-            if (ReceiveBytes(1, out programStatus) && (programStatus[0] == (byte)CommunicationConstants.I_APPLICATION_STARTED))
-            {
-                DisplayStatusMessage("Received bootmode runtime started status message.", StatusMessageType.LOG);
-            }
-            else
-            {
-                DisplayStatusMessage("Bootmode runtime upload failed. Failed to receive bootmode runtime started status message.", StatusMessageType.ERROR);
-                return false;
-            }
-
-            DisplayStatusMessage("Successfully uploaded bootmode runtime.", StatusMessageType.LOG);
             return true;
         }
 
@@ -840,6 +719,7 @@ namespace Communication
             }
 
             DisplayStatusMessage("Initializing bootmode connection...", StatusMessageType.PROGRESS);
+            DisplayStatusMessage("Bootmode hello at " + mBootBaud + " baud.", StatusMessageType.DEV);
 
             // Send init byte to check device status (say hello)
             byte[] zeroByte = { 0 };
@@ -848,6 +728,8 @@ namespace Communication
                 DisplayStatusMessage("Failed to send bootstrap init zero byte.", StatusMessageType.ERROR);
                 return false;
             }
+
+            DisplayStatusMessage("Cable echoed 0x00. Waiting for the device ID.", StatusMessageType.DEV);
 
             byte[] deviceIDData;
             if (!ReceiveBytes(1, out deviceIDData))
