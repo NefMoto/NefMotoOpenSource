@@ -312,7 +312,7 @@ namespace Ecuflash
             return WithKwp(request, device, (kwp, terminated) =>
             {
                 var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
-                bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated));
+                bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false);
                 if (!success)
                 {
                     Error("Reading all ECU info failed.");
@@ -1088,22 +1088,26 @@ namespace Ecuflash
             return 0;
         }
 
-        static bool WaitForOperation(Operation operation, string status, Action release)
+        static bool WaitForOperation(Operation operation, string status, Action release, bool showPercent = true)
         {
             Progress(status);
             using var done = new ManualResetEvent(false);
             bool operationSucceeded = false;
-            float lastPercentFloor = -1.0f;
-            Operation.PercentCompleteDelegate percentHandler = percentComplete =>
+            Operation.PercentCompleteDelegate? percentHandler = null;
+            if (showPercent)
             {
-                float floor = (float)Math.Floor(percentComplete);
-                if (floor > lastPercentFloor)
+                float lastPercentFloor = -1.0f;
+                percentHandler = percentComplete =>
                 {
-                    lastPercentFloor = floor;
-                    Progress(floor.ToString("f0") + "%");
-                }
-            };
-            operation.PercentCompletedEvent += percentHandler;
+                    float floor = (float)Math.Floor(percentComplete);
+                    if (floor > lastPercentFloor)
+                    {
+                        lastPercentFloor = floor;
+                        Progress(floor.ToString("f0") + "%");
+                    }
+                };
+                operation.PercentCompletedEvent += percentHandler;
+            }
             operation.CompletedOperationEvent += (op, success) =>
             {
                 operationSucceeded = success;
@@ -1117,18 +1121,22 @@ namespace Ecuflash
             };
 
             operation.Start();
-            if (!done.WaitOne(TimeSpan.FromMinutes(OperationWaitMinutes)))
+            bool finished = done.WaitOne(TimeSpan.FromMinutes(OperationWaitMinutes));
+            if (percentHandler != null)
             {
-                Error("The operation did not finish within " + OperationWaitMinutes + " minutes.");
-                operation.Abort();
-                done.WaitOne(TimeSpan.FromSeconds(5));
                 operation.PercentCompletedEvent -= percentHandler;
-                release();
-                return false;
             }
 
-            operation.PercentCompletedEvent -= percentHandler;
-            return operationSucceeded;
+            if (finished)
+            {
+                return operationSucceeded;
+            }
+
+            Error("The operation did not finish within " + OperationWaitMinutes + " minutes.");
+            operation.Abort();
+            done.WaitOne(TimeSpan.FromSeconds(5));
+            release();
+            return false;
         }
 
         static string KwpWriteResult(WriteExternalFlashOperation write, bool success)

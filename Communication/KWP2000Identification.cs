@@ -97,6 +97,26 @@ namespace Communication
         public byte mNumFlashAttempts;
         public byte mNumSuccessfulFlashAttempts;
         public ProgrammingSessionPreconditions mProgrammingSessionPreconditions;
+
+        public static List<string> PreconditionNames(byte preconditions)
+        {
+            var names = new List<string>();
+            foreach (ProgrammingSessionPreconditions bit in Enum.GetValues(typeof(ProgrammingSessionPreconditions)))
+            {
+                if ((preconditions & (byte)bit) == 0)
+                {
+                    continue;
+                }
+
+                object description = DescriptionAttributeConverterLogic.GetDescriptionAttribute(bit);
+                if (description is string text)
+                {
+                    names.Add(text);
+                }
+            }
+
+            return names;
+        }
     };
 
     public class KWP2000ScalingTableRecordEntry
@@ -681,6 +701,19 @@ namespace Communication
                 }
 
                 lines.Add("\t0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
+                byte[] status = IdentOptionData[identOption];
+                if ((identOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
+                    && (status != null)
+                    && (status.Length > 3))
+                {
+                    foreach (string name in KWP2000FlashStatus.PreconditionNames(status[3]))
+                    {
+                        if (!name.StartsWith("Unknown ", StringComparison.Ordinal))
+                        {
+                            lines.Add("\t" + name);
+                        }
+                    }
+                }
             }
 
             return lines;

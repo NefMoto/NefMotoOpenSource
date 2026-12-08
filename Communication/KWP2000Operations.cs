@@ -233,15 +233,11 @@ namespace Communication
                                             CommInterface.DisplayStatusMessage(warning, StatusMessageType.USER);
                                             CommInterface.DisplayStatusMessage(reasons, StatusMessageType.USER);
 
-                                            foreach (KWP2000FlashStatus.ProgrammingSessionPreconditions precondition in System.Enum.GetValues(typeof(KWP2000FlashStatus.ProgrammingSessionPreconditions)))
+                                            foreach (string name in KWP2000FlashStatus.PreconditionNames((byte)flashStatus.mProgrammingSessionPreconditions))
                                             {
-                                                if ((((byte)flashStatus.mProgrammingSessionPreconditions) & ((byte)precondition)) != 0)
-                                                {
-                                                    string reasonDescription = "-" + DescriptionAttributeConverterLogic.GetDescriptionAttribute(precondition);
-                                                    CommInterface.DisplayStatusMessage(reasonDescription, StatusMessageType.USER);
-
-                                                    reasons += "\n" + reasonDescription;
-                                                }
+                                                string reasonDescription = "-" + name;
+                                                CommInterface.DisplayStatusMessage(reasonDescription, StatusMessageType.USER);
+                                                reasons += "\n" + reasonDescription;
                                             }
 
                                             DeferPreconditionsPrompt(action, warning + "\n" + reasons + "\n\n Do you want to attempt to continue?");

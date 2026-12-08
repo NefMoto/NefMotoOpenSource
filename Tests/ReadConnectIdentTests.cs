@@ -26,6 +26,21 @@ namespace NefMotoOpenSource.Tests
     public class ReadConnectIdentTests
     {
         [Fact]
+        public void Flash_status_prints_known_precondition_bits()
+        {
+            var info = new KWP2000IdentificationInfo();
+            info.IdentOptionData[0x9C] = new byte[] { 0x00, 0x01, 0x02, 0x0F };
+
+            List<string> lines = info.OptionLines(out bool ramProgram);
+
+            Assert.False(ramProgram);
+            Assert.Contains("\tEngine is running", lines);
+            Assert.Contains("\tImmobilizer not authenticated", lines);
+            Assert.Contains("\tSecurity lockout countdown is running", lines);
+            Assert.DoesNotContain(lines, line => line.Contains("Unknown"));
+        }
+
+        [Fact]
         public void IdentText_drops_padding_and_unprintables()
         {
             Assert.Equal("06A906032NL", ReadConnectIdentOperation.IdentText(new byte[] { 0x30, 0x36, 0x41, 0x39, 0x30, 0x36, 0x30, 0x33, 0x32, 0x4E, 0x4C, 0x20, 0x00, 0xFF }));
