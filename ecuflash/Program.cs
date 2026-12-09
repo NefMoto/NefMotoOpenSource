@@ -234,9 +234,25 @@ namespace Ecuflash
 
         static int WithKwp(Request request, DeviceInfo device, Func<KWP2000Interface, ManualResetEvent, int> body)
         {
+            Log(1, "Session baud list: " + string.Join(", ", SessionBaudRates(request.Baud)) + ".");
+            foreach (DeviceInfo candidate in OpenCandidates(device))
+            {
+                int status = KwpOnce(request, candidate, body, out bool opened);
+                if (opened)
+                {
+                    return status;
+                }
+            }
+
+            Error((request.Slow ? "Slow" : "Fast") + " init did not start.");
+            return 1;
+        }
+
+        static int KwpOnce(Request request, DeviceInfo device, Func<KWP2000Interface, ManualResetEvent, int> body, out bool opened)
+        {
+            opened = false;
             string initName = request.Slow ? "Slow" : "Fast";
             Log(1, "Opening " + OpenLabel(device) + ". " + initName + " init.");
-            Log(1, "Session baud list: " + string.Join(", ", SessionBaudRates(request.Baud)) + ".");
 
             var kwp = new KWP2000Interface(LogStatus);
             HookPrompts(kwp);
@@ -252,9 +268,16 @@ namespace Ecuflash
                 : kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, connectAddress);
             if (!started)
             {
-                Error(initName + " init did not start.");
+                opened = kwp.IsDeviceOpen();
+                if (opened)
+                {
+                    Error(initName + " init did not start.");
+                }
+
                 return 1;
             }
+
+            opened = true;
 
             int connectSeconds = request.Slow ? 120 : 60;
             if (WaitHandle.WaitAny(new WaitHandle[] { connected, terminated }, TimeSpan.FromSeconds(connectSeconds)) != 0)
@@ -276,9 +299,25 @@ namespace Ecuflash
 
         static int WithBoot(Request request, DeviceInfo device, Func<BootstrapInterface, int> body)
         {
+            Log(1, "The ECU must already be in boot mode.");
+            foreach (DeviceInfo candidate in OpenCandidates(device))
+            {
+                int status = BootOnce(request, candidate, body, out bool opened);
+                if (opened)
+                {
+                    return status;
+                }
+            }
+
+            Error("Boot mode connection did not start.");
+            return 1;
+        }
+
+        static int BootOnce(Request request, DeviceInfo device, Func<BootstrapInterface, int> body, out bool opened)
+        {
+            opened = false;
             uint baud = request.HasBaud ? request.Baud : DefaultBootmodeBaud;
             Log(1, "Opening " + OpenLabel(device) + " at " + baud + ".");
-            Log(1, "The ECU must already be in boot mode.");
 
             var boot = new BootstrapInterface(LogStatus);
             HookPrompts(boot);
@@ -288,9 +327,17 @@ namespace Ecuflash
             boot.SelectedDeviceInfo = device;
             if (!boot.OpenConnection(baud))
             {
-                Error("Boot mode connection did not start.");
+                opened = boot.IsDeviceOpen();
+                if (opened)
+                {
+                    boot.CloseConnection();
+                    Error("Boot mode connection did not start.");
+                }
+
                 return 1;
             }
+
+            opened = true;
 
             if (WaitHandle.WaitAny(new WaitHandle[] { connected, terminated }, TimeSpan.FromSeconds(30)) != 0)
             {
@@ -1604,17 +1651,93 @@ namespace Ecuflash
             return device.Type + " " + device.Description + " " + device.SerialNumber;
         }
 
-        static void PrintDevices(IReadOnlyList<DeviceInfo> devices, bool toStdout)
+        static void PrintDevices(IReadOnlyList<DeviceInfo> devices, bool toStdout, bool[]? held = null)
         {
             Action<string> emit = toStdout ? Result : Error;
+            held ??= PortBusy.Held(devices);
+            var rows = new string[devices.Count][];
             for (int i = 0; i < devices.Count; i++)
             {
-                emit(i + "  " + devices[i].Type + "  " + devices[i].Description + "  " + devices[i].SerialNumber);
+                rows[i] = DeviceColumns(i, devices[i].Type.ToString(), devices[i].Description, devices[i].SerialNumber, held[i]);
             }
+
+            foreach (string line in FormatDeviceRows(rows))
+            {
+                emit(line);
+            }
+        }
+
+        internal static string[] DeviceColumns(int index, string type, string description, string serial, bool busy)
+        {
+            return new[]
+            {
+                index.ToString(),
+                type ?? "",
+                busy ? "in use" : "free",
+                description ?? "",
+                serial ?? ""
+            };
+        }
+
+        internal static string[] FormatDeviceRows(IReadOnlyList<string[]> rows)
+        {
+            if (rows.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            int cols = rows[0].Length;
+            var width = new int[cols];
+            for (int r = 0; r < rows.Count; r++)
+            {
+                for (int c = 0; c < cols; c++)
+                {
+                    int n = rows[r][c].Length;
+                    if (n > width[c])
+                    {
+                        width[c] = n;
+                    }
+                }
+            }
+
+            var lines = new string[rows.Count];
+            for (int r = 0; r < rows.Count; r++)
+            {
+                var parts = new string[cols];
+                for (int c = 0; c < cols; c++)
+                {
+                    parts[c] = (c + 1 < cols) ? rows[r][c].PadRight(width[c]) : rows[r][c];
+                }
+
+                lines[r] = string.Join("  ", parts);
+            }
+
+            return lines;
+        }
+
+        internal static int? FirstFreeIndex<T>(IReadOnlyList<T> devices, Func<int, T, bool> busy)
+        {
+            for (int i = 0; i < devices.Count; i++)
+            {
+                if (!busy(i, devices[i]))
+                {
+                    return i;
+                }
+            }
+
+            return null;
+        }
+
+        static readonly List<DeviceInfo> OpenOrder = new List<DeviceInfo>();
+
+        static List<DeviceInfo> OpenCandidates(DeviceInfo first)
+        {
+            return (OpenOrder.Count > 0) ? OpenOrder : new List<DeviceInfo> { first };
         }
 
         static DeviceInfo? SelectDevice(int? index, out int status)
         {
+            OpenOrder.Clear();
             var devices = ListedDevices();
             if (devices.Count == 0)
             {
@@ -1623,30 +1746,49 @@ namespace Ecuflash
                 return null;
             }
 
+            bool[] held = PortBusy.Held(devices);
             if (index.HasValue)
             {
                 if ((index.Value < 0) || (index.Value >= devices.Count))
                 {
                     Error("USB index " + index.Value + " is not in the list.");
-                    PrintDevices(devices, false);
+                    PrintDevices(devices, false, held);
                     status = 2;
                     return null;
                 }
 
+                if (held[index.Value])
+                {
+                    Error("USB index " + index.Value + " is in use.");
+                    PrintDevices(devices, false, held);
+                    status = 2;
+                    return null;
+                }
+
+                OpenOrder.Add(devices[index.Value]);
                 status = 0;
                 return devices[index.Value];
             }
 
-            if (devices.Count == 1)
+            int? free = FirstFreeIndex(devices, (i, _) => held[i]);
+            if (free == null)
             {
-                status = 0;
-                return devices[0];
+                Error("No free USB serial device.");
+                PrintDevices(devices, false, held);
+                status = 2;
+                return null;
             }
 
-            Error("More than one USB serial device. Pass --usb N.");
-            PrintDevices(devices, false);
-            status = 2;
-            return null;
+            for (int i = free.Value; i < devices.Count; i++)
+            {
+                if (!held[i])
+                {
+                    OpenOrder.Add(devices[i]);
+                }
+            }
+
+            status = 0;
+            return OpenOrder[0];
         }
 
         internal static bool TryParse(string[] args, out Request? request, out string? error)
@@ -2320,7 +2462,7 @@ namespace Ecuflash
             writer.WriteLine("File arguments come after the command words. Role depends on the command.");
             writer.WriteLine();
             writer.WriteLine("Commands:");
-            Command(writer, "usb", "Print each FTDI or CH340 device as index, description, and serial.");
+            Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
             Command(writer, "kwp info", "Read ECU identification. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc read", "Read diagnostic trouble codes. An optional FILE writes the same lines.");
@@ -2347,7 +2489,7 @@ namespace Ecuflash
             Option(writer, "-v..., --verbose", "more stderr detail (USER, LOG, DEV)");
             Option(writer, "-d, --debug", "print TRACE protocol detail on stderr");
             Option(writer, "--layout [NAME]", "layout basename or 1m, 512k, 256k; no NAME lists them");
-            Option(writer, "--usb N", "device index from usb; one device is used if omitted");
+            Option(writer, "--usb N", "device index from usb; the first free device is used if omitted");
             Option(writer, "--baud RATE", "KWP session baud, or the boot-mode baud");
             Option(writer, "--slow", "KWP slow init; fast init is the default");
             Option(writer, "--no-verify", "match clearing Verify Read or Verify Write");

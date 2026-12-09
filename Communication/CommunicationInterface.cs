@@ -444,6 +444,11 @@ namespace Communication
             return (ConnectionStatus != ConnectionStatusType.Disconnected) && (ConnectionStatus != ConnectionStatusType.CommunicationTerminated);
         }
 
+        public bool IsDeviceOpen()
+        {
+            return IsCommunicationDeviceOpen();
+        }
+
         protected void OnPropertyChanged(PropertyChangedEventArgs e)
         {
             if (PropertyChanged != null)

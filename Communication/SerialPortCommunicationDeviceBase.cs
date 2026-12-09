@@ -23,8 +23,6 @@ using System.Collections.Generic;
 using System.IO.Ports;
 using System.Management;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
 using Shared;
 #pragma warning disable CA1416 // Validate platform compatibility - This is Windows-only code
 
@@ -382,11 +380,6 @@ namespace Communication
             {
                 foreach (ComPortVidMatch candidate in QueryPnPEntitiesByVid(vid))
                 {
-                    if (!IsPortAccessible(candidate.PortName))
-                    {
-                        continue;
-                    }
-
                     DeviceInfo info = createDeviceInfo(candidate.PortName, candidate.Description, candidate.SerialNumber);
                     if (info == null)
                     {
@@ -477,63 +470,6 @@ namespace Communication
 
             portName = match.Groups[1].Value;
             return !string.IsNullOrEmpty(portName);
-        }
-
-        private const int PortProbeTimeoutMs = 1000;
-
-        protected static bool IsPortAccessible(string portName)
-        {
-            try
-            {
-                var probe = Task.Run(() => TryProbePort(portName));
-                if (!probe.Wait(PortProbeTimeoutMs))
-                {
-                    return false;
-                }
-
-                return probe.Result;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static bool TryProbePort(string portName)
-        {
-            SerialPort testPort = null;
-            try
-            {
-                testPort = new SerialPort(portName);
-                testPort.Open();
-                if (!testPort.IsOpen) return false;
-                try
-                {
-                    _ = testPort.BaudRate;
-                    _ = testPort.Parity;
-                    _ = testPort.DataBits;
-                    _ = testPort.StopBits;
-                    _ = testPort.BytesToRead;
-                    _ = testPort.BytesToWrite;
-                    int orig = testPort.BaudRate;
-                    testPort.BaudRate = 9600;
-                    if (testPort.BaudRate != 9600) return false;
-                    testPort.BaudRate = orig;
-                    return true;
-                }
-                catch { return false; }
-            }
-            catch (UnauthorizedAccessException) { return true; }
-            catch { return false; }
-            finally
-            {
-                try
-                {
-                    if (testPort != null && testPort.IsOpen) testPort.Close();
-                    testPort?.Dispose();
-                }
-                catch { }
-            }
         }
 
         protected static string ExtractSerialNumberFromPnpId(string pnpDeviceID)

@@ -470,24 +470,20 @@ namespace Communication
             {
                 var ftdiLibrary = new FTDI(null, null);
                 var ftdiDevices = ftdiLibrary.EnumerateFTDIDevices();
+                uint index = 0;
                 foreach (var ftdiNode in ftdiDevices)
                 {
-                    // Skip unknown FTDI devices
+                    uint rawIndex = index;
+                    index++;
                     if (ftdiNode.Type == FTDI.FT_DEVICE.FT_DEVICE_UNKNOWN)
                     {
                         continue;
                     }
 
-                    // Try to get chip ID if available
                     uint chipID = 0;
                     if (FTDI.IsFTDChipIDDLLLoaded())
                     {
-                        var tempFtdi = new FTDI(null, null);
-                        if (tempFtdi.OpenByLocation(ftdiNode.LocId) == FTDI.FT_STATUS.FT_OK)
-                        {
-                            tempFtdi.GetChipIDFromCurrentDevice(out chipID);
-                            tempFtdi.Close();
-                        }
+                        ftdiLibrary.GetChipIDFromDeviceIndex(rawIndex, out chipID);
                     }
                     devices.Add(new FtdiDeviceInfo(ftdiNode, chipID));
                 }
