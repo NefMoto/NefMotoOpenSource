@@ -212,11 +212,10 @@ namespace Communication
 
                             if (readIdentAction.IdentificationOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
                             {
-                                byte[] statusBytes = readIdentAction.IdentificationData;
-                                if ((statusBytes != null) && (statusBytes.Length > 0))
+                                string text = KWP2000FlashStatus.Format(readIdentAction.IdentificationData);
+                                if (text.Length > 0)
                                 {
-                                    string hex = BitConverter.ToString(statusBytes, 0, Math.Min(statusBytes.Length, 4)).Replace("-", " ");
-                                    CommInterface.DisplayStatusMessage("Flash status 1A 9C: " + hex, StatusMessageType.USER);
+                                    CommInterface.DisplayStatusMessage("Flash status 1A 9C: " + text, StatusMessageType.USER);
                                 }
                                 unsafe
                                 {

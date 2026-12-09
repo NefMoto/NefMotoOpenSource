@@ -415,7 +415,7 @@ namespace Ecuflash
 
             foreach (string line in lines)
             {
-                Result(line);
+                Result("  " + line);
             }
 
             return 0;
@@ -2496,8 +2496,8 @@ namespace Ecuflash
             Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part; default 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
             writer.WriteLine();
-            writer.WriteLine("Output: command product lines go to stdout (or FILE). Errors, progress, prompts,");
-            writer.WriteLine("and -v/-d detail go to stderr. Default stderr is quiet except errors and progress.");
+            writer.WriteLine("Output: product lines go to stdout indented two spaces, or to FILE unindented.");
+            writer.WriteLine("Stderr: errors, progress, prompts, and -v/-d. Quiet except errors and progress.");
             writer.WriteLine("-v shows USER status; -vv adds LOG; -vvv adds DEV; -d adds TRACE.");
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());

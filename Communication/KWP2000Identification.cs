@@ -22,6 +22,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using System.Xml.Serialization;
 
@@ -116,6 +117,39 @@ namespace Communication
             }
 
             return names;
+        }
+
+        public static string Format(byte[] status)
+        {
+            if ((status == null) || (status.Length == 0))
+            {
+                return "";
+            }
+
+            var flash = new KWP2000FlashStatus(status);
+            byte consistency = (byte)flash.mFlashConsistency;
+            var parts = new List<string>();
+            parts.AddRange(Enum.GetValues<FlashConsistency>()
+                .Where(bit => ((consistency & (byte)bit) == (byte)bit) && !bit.ToString().StartsWith("UnUsed", StringComparison.Ordinal))
+                .Select(bit => bit.ToString()));
+            if (status.Length > 1)
+            {
+                parts.Add("attempts " + flash.mNumFlashAttempts);
+            }
+
+            if (status.Length > 2)
+            {
+                parts.Add("successful " + flash.mNumSuccessfulFlashAttempts);
+            }
+
+            if (status.Length > 3)
+            {
+                parts.AddRange(PreconditionNames((byte)flash.mProgrammingSessionPreconditions)
+                    .Where(name => !name.StartsWith("Unknown ", StringComparison.Ordinal)));
+            }
+
+            string bytes = BitConverter.ToString(status).Replace("-", " ");
+            return (parts.Count == 0) ? bytes : bytes + " (" + string.Join(", ", parts) + ")";
         }
     };
 
@@ -689,8 +723,11 @@ namespace Communication
             foreach (byte identOption in IdentOptionData.Keys)
             {
                 string value = "";
-                KWP2000IdentificationOptionValue optionValue;
-                if (GetIdentificationOptionValue(identOption, out optionValue))
+                if (identOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
+                {
+                    value = KWP2000FlashStatus.Format(IdentOptionData[identOption]);
+                }
+                else if (GetIdentificationOptionValue(identOption, out KWP2000IdentificationOptionValue optionValue))
                 {
                     value = optionValue.ToString();
                 }
@@ -701,19 +738,6 @@ namespace Communication
                 }
 
                 lines.Add("0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
-                byte[] status = IdentOptionData[identOption];
-                if ((identOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
-                    && (status != null)
-                    && (status.Length > 3))
-                {
-                    foreach (string name in KWP2000FlashStatus.PreconditionNames(status[3]))
-                    {
-                        if (!name.StartsWith("Unknown ", StringComparison.Ordinal))
-                        {
-                            lines.Add("\t" + name);
-                        }
-                    }
-                }
             }
 
             return lines;

@@ -26,7 +26,7 @@ namespace NefMotoOpenSource.Tests
     public class ReadConnectIdentTests
     {
         [Fact]
-        public void Flash_status_prints_known_precondition_bits()
+        public void Flash_status_prints_bytes_and_known_bits()
         {
             var info = new KWP2000IdentificationInfo();
             info.IdentOptionData[0x9C] = new byte[] { 0x00, 0x01, 0x02, 0x0F };
@@ -34,11 +34,21 @@ namespace NefMotoOpenSource.Tests
             List<string> lines = info.OptionLines(out bool ramProgram);
 
             Assert.False(ramProgram);
-            Assert.Contains(lines, line => line.StartsWith("0x9C, Flash Status:", StringComparison.Ordinal));
-            Assert.Contains("\tEngine is running", lines);
-            Assert.Contains("\tImmobilizer not authenticated", lines);
-            Assert.Contains("\tSecurity lockout countdown is running", lines);
+            Assert.Equal(
+                "0x9C, Flash Status: 00 01 02 0F (attempts 1, successful 2, Engine is running, Immobilizer not authenticated, Security lockout countdown is running)",
+                lines[0]);
             Assert.DoesNotContain(lines, line => line.Contains("Unknown"));
+        }
+
+        [Fact]
+        public void Flash_status_prints_consistency_and_attempt_counts()
+        {
+            Assert.Equal(
+                "80 38 33 00 (FlashInconsistent, attempts 56, successful 51)",
+                KWP2000FlashStatus.Format(new byte[] { 0x80, 0x38, 0x33, 0x00 }));
+            Assert.Equal(
+                "10 00 00 00 (attempts 0, successful 0)",
+                KWP2000FlashStatus.Format(new byte[] { 0x10, 0x00, 0x00, 0x00 }));
         }
 
         [Fact]
