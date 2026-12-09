@@ -360,6 +360,21 @@ namespace Ecuflash
         {
             return WithKwp(request, device, (kwp, terminated) =>
             {
+                if (!kwp.StandardSessionNoted)
+                {
+                    var probe = new StandardSessionProbeOperation(kwp);
+                    WaitForOperation(probe, "Reading the standard session reply.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
+                    {
+                        return 1;
+                    }
+                }
+
+                if (kwp.IsFirstWakeKWP2000())
+                {
+                    return ReadOtpLockout(kwp, terminated, request.OutputPath);
+                }
+
                 var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
                 bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false);
                 if (!success)
@@ -370,6 +385,21 @@ namespace Ecuflash
 
                 return PrintKwpInfo(operation.ECUInfo, request.OutputPath);
             });
+        }
+
+        static int ReadOtpLockout(KWP2000Interface kwp, ManualResetEvent terminated, string? outputPath)
+        {
+            var read = new FlashStatusReadOperation(kwp);
+            bool readStatus = WaitForOperation(read, "Reading flash status.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+            if (!readStatus || (read.Status == null) || (read.Status.Length == 0))
+            {
+                Error("Flash status 0x1A 0x9C was not read.");
+                return 1;
+            }
+
+            var info = new KWP2000IdentificationInfo();
+            info.IdentOptionData[(byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber] = read.Status;
+            return PrintKwpInfo(info, outputPath);
         }
 
         static int PrintKwpInfo(KWP2000IdentificationInfo identInfo, string? outputPath)
@@ -2488,23 +2518,20 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash usb");
             writer.WriteLine("       ecuflash layouts");
             writer.WriteLine("       ecuflash --layout");
-            writer.WriteLine("       ecuflash kwp info [FILE]");
+            writer.WriteLine("       ecuflash kwp <info|dtc read> [FILE]");
             writer.WriteLine("       ecuflash kwp dtc read [FILE]");
             writer.WriteLine("       ecuflash kwp dtc clear");
             writer.WriteLine("       ecuflash bootmode info [FILE]");
-            writer.WriteLine("       ecuflash bootmode immo off [--95040|--95P08|--95080|--95160] [FILE]");
-            writer.WriteLine("       ecuflash bootmode lockout clear [--95040|--95P08|--95080|--95160] [FILE]");
-            writer.WriteLine("       ecuflash bootmode eeprom read [--95040|--95P08|--95080|--95160] FILE");
-            writer.WriteLine("       ecuflash bootmode eeprom write [--95040|--95P08|--95080|--95160] FILE");
+            writer.WriteLine("       ecuflash bootmode <immo off|lockout clear> [--95040|--95P08|--95080|--95160] [FILE]");
+            writer.WriteLine("       ecuflash bootmode eeprom <read|write> [--95040|--95P08|--95080|--95160] FILE");
             writer.WriteLine("       ecuflash bootmode verify FILE");
             writer.WriteLine("       ecuflash bootmode reset");
             writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
             writer.WriteLine("       ecuflash kwp read cal FILE");
-            writer.WriteLine("       ecuflash kwp read diff BASE OUT");
+            writer.WriteLine("       ecuflash <kwp|bootmode> read diff BASE OUT");
             writer.WriteLine("       ecuflash kwp write <full|diff> FILE");
             writer.WriteLine("       ecuflash kwp write cal FILE");
             writer.WriteLine("       ecuflash bootmode read full FILE");
-            writer.WriteLine("       ecuflash bootmode read diff BASE OUT");
             writer.WriteLine("       ecuflash bootmode write <full|diff> FILE");
         }
 
@@ -2519,7 +2546,7 @@ namespace Ecuflash
             writer.WriteLine("Commands:");
             Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
-            Command(writer, "kwp info", "Read ECU identification. An optional FILE writes the same lines.");
+            Command(writer, "kwp info", "Read ECU identification. A 7F 10 12 OTP connect prints the 1A 9C flash status and stops. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc read", "Read diagnostic trouble codes. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc clear", "Clear diagnostic information.");
             Command(writer, "bootmode info", "Read device, bus, and flash layout. An optional FILE writes the same lines.");

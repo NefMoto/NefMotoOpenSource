@@ -940,6 +940,11 @@ namespace Communication
             mStandardSessionCode = sessionCode;
         }
 
+        public bool StandardSessionNoted
+        {
+            get { return mStandardSessionCode.HasValue; }
+        }
+
         private byte? mStandardSessionCode;
 
 

@@ -143,7 +143,7 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing FILE writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
 
-On an M5.9.2 OTP boot, `ecuflash kwp info` follows the refused `10 81` with a stop-session and a timing change. That has left the ECU silent. Use the connect status line instead ([M5.9.2](../M5.9.2.md)).
+On an M5.9.2 OTP boot, `ecuflash kwp info` reads `1A 9C` after the refused `10 81` and prints that flash status in the same format as an ME7 identification read. It does not send a stop-session or a timing request ([M5.9.2](../M5.9.2.md)).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 

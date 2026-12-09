@@ -49,6 +49,12 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(
                 "10 00 00 00 (attempts 0, successful 0)",
                 KWP2000FlashStatus.Format(new byte[] { 0x10, 0x00, 0x00, 0x00 }));
+            Assert.Equal(
+                "40 0F 96 00 (attempts 15, successful 150)",
+                KWP2000FlashStatus.Format(new byte[] { 0x40, 0x0F, 0x96, 0x00 }));
+            Assert.Equal(
+                "00 0F 96 04 (attempts 15, successful 150, Security lockout countdown is running)",
+                KWP2000FlashStatus.Format(new byte[] { 0x00, 0x0F, 0x96, 0x04 }));
         }
 
         [Fact]

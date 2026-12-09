@@ -3979,6 +3979,34 @@ namespace Communication
         }
     }
 
+    // One 10 81. A refusal is stored and the operation still succeeds. Silence leaves the code unset.
+    public sealed class StandardSessionProbeOperation : KWP2000SequencialOperation
+    {
+        public StandardSessionProbeOperation(KWP2000Interface commInterface)
+            : base(commInterface)
+        {
+            mActionArray = new KWP2000Action[] { new StandardSessionProbeAction(commInterface) };
+        }
+    }
+
+    // 1A 9C only. No session start, timing request, seed, or reset.
+    public sealed class FlashStatusReadOperation : KWP2000SequencialOperation
+    {
+        public FlashStatusReadOperation(KWP2000Interface commInterface)
+            : base(commInterface)
+        {
+            mRead = new ReadECUIdentificationAction(commInterface, (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber);
+            mActionArray = new KWP2000Action[] { mRead };
+        }
+
+        public byte[] Status
+        {
+            get { return mRead.IdentificationData; }
+        }
+
+        private readonly ReadECUIdentificationAction mRead;
+    }
+
     // Part-number ident in the session and baud connect left. A refused option is skipped.
     public class ReadConnectIdentOperation : KWP2000SequencialOperation
     {
