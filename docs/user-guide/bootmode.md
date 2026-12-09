@@ -21,7 +21,8 @@ M5.9.2 does not use Boot Mode. This screen is the C167 bootstrap loader. M5.9.2 
 Use **KWP2000**. Pin 43 selects which session the ECU answers.
 
 - **Full Write** needs pin 43 at +12 V. It sends the loaded file only after `10 81` is refused with `7F 10 12`. The same key bytes on an ME7 stay on the ME7 writer.
-- **Full Read** needs pin 43 off +12 V. The held KWP1281 session copies `0x0000`-`0xBFFF` (49152 bytes). That is the calibration, not the whole flash.
+- **Read Calibration** needs pin 43 off +12 V. The held KWP1281 session copies `0x0000`-`0xBFFF` (49152 bytes). That is the calibration, not the whole flash.
+- **Write Calibration** uses that same session, then a programming session. The wake stays at 10400. The session is 38400 unless the baud is set to 10400 or 9600. It erases and writes only `0x0000`-`0xBFFF`.
 - **Read EEPROM** uses that same read session and copies the 24C02. Pin 43 stays off +12 V.
 
 ### Write

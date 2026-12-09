@@ -1267,6 +1267,10 @@ namespace Communication
                     if (value != ConnectionStatusType.Connected)
                     {
                         IsHeldKWP1281Session = false;
+                        if (HeldKWP1281Read != null)
+                        {
+                            HeldKWP1281Read.ClearConnectGreeting();
+                        }
                     }
 
                     bool wasConnected = IsConnectionOpen() && (_ConnectionStatus != ConnectionStatusType.ConnectionPending);
@@ -1777,10 +1781,10 @@ namespace Communication
             return false;
         }
 
-        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2)
+        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true)
         {
-            uint PRIMARY_SLOW_INIT_BAUD_RATE = 10400;
-            uint SECONDARY_SLOW_INIT_BAUD_RATE = 9600;
+            uint PRIMARY_SLOW_INIT_BAUD_RATE = listenBaud;
+            const uint SECONDARY_SLOW_INIT_BAUD_RATE = 9600;
 
             bool result = false;
             keyByte1 = 0; keyByte2 = 0;
@@ -1887,24 +1891,40 @@ namespace Communication
 
                             if (syncByte[0] != 0x55)
                             {
-                                currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
-                                success &= WaitForDeviceTransmitDrain(SLOW_INIT_TX_DRAIN_TIMEOUT_MS);
-                                success &= mCommunicationDevice.SetBaudRate(currentBaudRate);
-
-                                DisplayStatusMessage("Read incorrect sync byte 0x"
-                                    + syncByte[0].ToString("X2")
-                                    + " (expected 0x55), guessing baud rate is actually " + currentBaudRate + ".", StatusMessageType.LOG);
-
-                                if (!success)
+                                if (!guessBaud)
                                 {
-                                    DisplayStatusMessage("Failed to set new baud rate based on sync byte.", StatusMessageType.LOG);
+                                    DisplayStatusMessage("Slow init sync byte 0x" + syncByte[0].ToString("X2")
+                                        + " was not 0x55 at " + currentBaudRate + " baud.", StatusMessageType.LOG);
                                     readSyncByte = false;
+                                }
+                                else
+                                {
+                                    currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
+                                    success &= WaitForDeviceTransmitDrain(SLOW_INIT_TX_DRAIN_TIMEOUT_MS);
+                                    success &= mCommunicationDevice.SetBaudRate(currentBaudRate);
+
+                                    DisplayStatusMessage("Read incorrect sync byte 0x"
+                                        + syncByte[0].ToString("X2")
+                                        + " (expected 0x55), guessing baud rate is actually " + currentBaudRate + ".", StatusMessageType.LOG);
+
+                                    if (!success)
+                                    {
+                                        DisplayStatusMessage("Failed to set new baud rate based on sync byte.", StatusMessageType.LOG);
+                                        readSyncByte = false;
+                                    }
                                 }
                             }
                             else
                             {
                                 DisplayStatusMessage("Slow init sync byte 0x55 OK at " + currentBaudRate + " baud.", StatusMessageType.LOG);
                             }
+                        }
+                        else if (!guessBaud)
+                        {
+                            readSyncByte = false;
+                            DisplayStatusMessage("Failed to read sync byte at " + currentBaudRate + " baud (readSuccess=" + readSuccess
+                                + ", read=" + numSyncBytesRead + ").", StatusMessageType.LOG);
+                            LogSlowInitRxQueue("after failed sync read");
                         }
                         else
                         {
@@ -2782,6 +2802,11 @@ namespace Communication
         // Second wake at 0x01 stayed KWP1281. Full Read uses that session.
         public bool IsHeldKWP1281Session { get; private set; }
 
+        internal void LeaveHeldKWP1281()
+        {
+            IsHeldKWP1281Session = false;
+        }
+
         // Read faults on the held session, then clear them when asked. No programming speed byte.
         public void RequestHeldKWP1281Dtcs(bool clearAfterRead, Action<bool, string> finished)
         {
@@ -2939,6 +2964,7 @@ namespace Communication
 
                             Kwp1281ConnectInfo = ident;
                             IsHeldKWP1281Session = true;
+                            HeldKWP1281Read.NoteConnectGreeting();
                             DisplayStatusMessage("KWP1281 session held. Read Calibration reads 0x0000-0xBFFF, not the full flash.", StatusMessageType.USER);
                             ConnectionStatus = ConnectionStatusType.Connected;
                             return true;

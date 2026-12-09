@@ -261,6 +261,33 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void Cal_read_and_write_parse()
+        {
+            Program.Request read = Parse("kwp", "read", "cal", "out.bin");
+            Assert.True(read.Kwp);
+            Assert.True(read.Read);
+            Assert.True(read.Cal);
+            Assert.False(read.Diff);
+            Assert.Equal("out.bin", read.OutputPath);
+
+            Program.Request write = Parse("kwp", "write", "cal", "image.bin");
+            Assert.True(write.Cal);
+            Assert.False(write.Read);
+            Assert.Equal("image.bin", write.InputPath);
+        }
+
+        [Theory]
+        [InlineData("kwp read cal", "A cal read needs FILE.")]
+        [InlineData("kwp read cal a.bin b.bin", "A cal read takes one FILE.")]
+        [InlineData("kwp write cal", "A cal write needs FILE.")]
+        [InlineData("kwp write cal a.bin b.bin", "A cal write takes one FILE.")]
+        public void Cal_rejects_a_bad_file_list(string command, string expected)
+        {
+            Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
+            Assert.Equal(expected, error);
+        }
+
+        [Fact]
         public void Diff_read_takes_base_and_out()
         {
             Program.Request request = Parse("kwp", "read", "diff", "base.bin", "out.bin");

@@ -88,11 +88,26 @@ namespace Communication
             return StartDiagnosticSessionAction.CalculateBaudRateFromByte(speed);
         }
 
-        // One speed byte: 0x50 at 38400 or higher, otherwise 0x14.
+        // Unspecified M3/M5 programming baud. ME7's unspecified ceiling is 124800.
+        // This path sends 0x14 or 0x50. The wake stays at 10400.
+        public const uint DefaultProgrammingBaud = (uint)KWP2000BaudRates.BAUD_38400;
+
+        // 0 is the M3/M5 default, 38400. An explicit rate below 38400 stays at the standard 10400.
+        // 38400 and above use 38400. The read stays at 9600.
+        public static uint ProgrammingBaud(uint selected)
+        {
+            if ((selected == 0) || (selected >= DefaultProgrammingBaud))
+            {
+                return DefaultProgrammingBaud;
+            }
+
+            return (uint)KWP2000BaudRates.BAUD_10400;
+        }
+
+        // One speed byte from ProgrammingBaud. 38400 is 0x50. 10400 is 0x14.
         public static byte[] SessionSpeeds(uint ceiling)
         {
-            uint limit = (ceiling == 0) ? (uint)KWP2000BaudRates.BAUD_10400 : ceiling;
-            return new byte[] { (limit >= (uint)KWP2000BaudRates.BAUD_38400) ? FastSpeed : SlowSpeed };
+            return new byte[] { (ProgrammingBaud(ceiling) >= DefaultProgrammingBaud) ? FastSpeed : SlowSpeed };
         }
 
         // Zeros 0x000-0x1FF and 0x400-0x4FF. A calibration marker fixes the
@@ -124,13 +139,70 @@ namespace Communication
                     return "No calibration marker at 0x6900, 0x7400, or 0x6C00. Checksums were left unchanged.";
                 }
 
-                ushort byteSum = M38M59ByteSum(image);
-                bool same = (image[0xBF00] == (byte)(byteSum >> 8)) && (image[0xBF01] == (byte)byteSum);
-                image[0xBF00] = (byte)(byteSum >> 8);
-                image[0xBF01] = (byte)byteSum;
-                return "Byte sum " + byteSum.ToString("X4") + (same ? " already matched." : ".");
+                return StoreM38M59Sum(image, true);
             }
 
+            return PatchMarkedChecksum(image);
+        }
+
+        // Checksum only. Does not fill 0x000-0x1FF or 0x400-0x4FF. Returns the 49152-byte block to program.
+        public static string PrepareCalibration(byte[] image, out byte[] block)
+        {
+            block = null;
+            if ((image == null) || (image.Length < KWP1281CalibrationRead.CalibrationSize))
+            {
+                return "Image is shorter than the calibration.";
+            }
+
+            var copy = new byte[image.Length];
+            Buffer.BlockCopy(image, 0, copy, 0, image.Length);
+            string status;
+            if (HasCalibrationMarker(copy))
+            {
+                status = PatchMarkedChecksum(copy);
+            }
+            else if (IsM38OrM59Image(copy))
+            {
+                status = StoreM38M59Sum(copy, false);
+            }
+            else if ((copy.Length == 0x20000) || (copy.Length == 0x40000))
+            {
+                return "Unmarked image is not an M3.8 or M5.9 flash. Nothing was erased.";
+            }
+            else
+            {
+                return "Unmarked image needs the full 128KB or 256KB flash to rebuild the checksum.";
+            }
+
+            block = new byte[KWP1281CalibrationRead.CalibrationSize];
+            Buffer.BlockCopy(copy, 0, block, 0, block.Length);
+            return status;
+        }
+
+        public static bool IdentMatches(byte[] calibration, string live)
+        {
+            if (string.IsNullOrEmpty(live) || (calibration == null) || (calibration.Length < KWP1281CalibrationRead.CalibrationSize))
+            {
+                return false;
+            }
+
+            string text = System.Text.Encoding.ASCII.GetString(calibration, 0xBF00, 0x100);
+            return text.IndexOf(live, StringComparison.Ordinal) >= 0;
+        }
+
+        private static string StoreM38M59Sum(byte[] image, bool noteMatch)
+        {
+            ushort byteSum = M38M59ByteSum(image);
+            bool same = noteMatch
+                && (image[0xBF00] == (byte)(byteSum >> 8))
+                && (image[0xBF01] == (byte)byteSum);
+            image[0xBF00] = (byte)(byteSum >> 8);
+            image[0xBF01] = (byte)byteSum;
+            return "Byte sum " + byteSum.ToString("X4") + (same ? " already matched." : ".");
+        }
+
+        private static string PatchMarkedChecksum(byte[] image)
+        {
             uint sum = 0;
             for (int i = 0x6900; i < 0xBF00; i++)
             {
@@ -140,11 +212,9 @@ namespace Communication
             sum &= 0xFFFF;
             image[0xBF04] = (byte)(sum >> 8);
             image[0xBF05] = (byte)sum;
-
             uint summary = (sum + image[0xBF03] + ((uint)image[0xBF02] << 8)) & 0xFFFF;
             image[0xBF00] = (byte)(summary >> 8);
             image[0xBF01] = (byte)summary;
-
             return "Calibration checksum " + sum.ToString("X4") + ", summary " + summary.ToString("X4") + ".";
         }
 

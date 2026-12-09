@@ -138,7 +138,7 @@ namespace Ecuflash
             }
 
             MemoryLayout? layout = null;
-            if (request.Kwp && !KwpReadWithoutLayout(request))
+            if (request.Kwp && !request.Cal && !KwpReadWithoutLayout(request))
             {
                 if (!TryLoadKwpLayout(request, image, out layout))
                 {
@@ -913,26 +913,31 @@ namespace Ecuflash
         {
             return WithKwp(request, device, (kwp, terminated) =>
             {
-                if (kwp.IsHeldKWP1281Session)
+                if (request.Cal)
                 {
-                    if (request.Read && !request.Diff)
+                    if (!kwp.IsHeldKWP1281Session)
                     {
-                        if (!string.IsNullOrEmpty(request.LayoutName))
-                        {
-                            Log(1, "Layout is not used on this session.");
-                        }
+                        Error("kwp read cal and kwp write cal need the held session. Pass --slow.");
+                        return 1;
+                    }
 
+                    if (request.Read)
+                    {
                         return FinishCalibrationRead(kwp, terminated, request.OutputPath!);
                     }
 
-                    Error("This is the M5.9.2 read session. It copies 0x0000-0xBFFF."
-                        + (request.Read ? " Diff read is not available." : " It does not write."));
+                    return FinishCalibrationWrite(kwp, terminated, image, request);
+                }
+
+                if (kwp.IsHeldKWP1281Session)
+                {
+                    Error("This session reads with kwp read cal. kwp read full does not read the calibration.");
                     return 1;
                 }
 
                 if (layout == null)
                 {
-                    Error("This is not the M5.9.2 read session. Pass --layout.");
+                    Error("Pass --layout.");
                     Error(SizeLayoutText());
                     int listed = ListLayouts();
                     return listed == 0 ? 2 : listed;
@@ -1003,6 +1008,32 @@ namespace Ecuflash
                 new MemoryImage(operation.Calibration, 0),
                 outputPath,
                 "Calibration read succeeded. 49152 bytes, 0x0000-0xBFFF. Not a full flash image.");
+        }
+
+        static int FinishCalibrationWrite(KWP2000Interface kwp, ManualResetEvent terminated, byte[]? image, Request request)
+        {
+            if ((image == null) || (image.Length < KWP1281CalibrationRead.CalibrationSize))
+            {
+                Error("Image is shorter than the calibration. Nothing was erased.");
+                return 1;
+            }
+
+            uint selected = request.HasBaud ? request.Baud : FirstWakeFlashCodec.DefaultProgrammingBaud;
+            var operation = new CalibrationWriteOperation(kwp, image, kwp.Kwp1281ConnectInfo, selected);
+            bool success = WaitForOperation(
+                operation,
+                "Writing calibration 0x0000-0xBFFF.",
+                () => ReleaseKwp(kwp, terminated));
+            string text = operation.ResultText;
+            if (string.IsNullOrEmpty(text))
+            {
+                text = success
+                    ? "Calibration write succeeded. 49152 bytes, 0x0000-0xBFFF."
+                    : "Calibration write failed.";
+            }
+
+            EmitOutcome(success, text);
+            return success ? 0 : 1;
         }
 
         static int FinishKwpRead(Operation operation, bool success, MemoryLayout layout, string outputPath)
@@ -1332,23 +1363,17 @@ namespace Ecuflash
             }
 
             var rates = new List<uint>();
-            bool knownDesired = false;
             for (int i = KnownBaudRates.Length - 1; i >= 0; i--)
             {
-                if (KnownBaudRates[i] == desired)
-                {
-                    knownDesired = true;
-                }
-
                 if (KnownBaudRates[i] <= desired)
                 {
                     rates.Add(KnownBaudRates[i]);
                 }
             }
 
-            if (!knownDesired)
+            if (rates.Count == 0)
             {
-                rates.Insert(0, desired);
+                rates.Add((uint)KWP2000BaudRates.BAUD_10400);
             }
 
             return rates.ToArray();
@@ -1373,13 +1398,31 @@ namespace Ecuflash
         static List<string> Checklist(Request request)
         {
             var lines = new List<string>();
-            if (KwpReadWithoutLayout(request))
+            if (request.Cal && request.Read)
             {
                 lines.Add("If you are ready to read, confirm the following things:");
                 lines.Add("1) The engine is not running.");
-                lines.Add("2) On M5.9.2, pin 43 is off +12 V.");
-                lines.Add("A held M5.9.2 session reads 0x0000-0xBFFF (49152 bytes), not the whole flash.");
-                lines.Add("Any other ECU needs --layout. Nothing is read until the session type is known.");
+                lines.Add("This reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
+                lines.Add("Pin 43 is off +12 V.");
+            }
+            else if (request.Cal)
+            {
+                lines.Add("This writes 0x0000-0xBFFF (49152 bytes) and erases that range.");
+                lines.Add("It does not write the rest of the flash.");
+                uint programBaud = FirstWakeFlashCodec.ProgrammingBaud(request.HasBaud ? request.Baud : 0);
+                lines.Add("The programming wake stays at 10400. The session is " + programBaud + ".");
+                lines.Add("With no --baud this command uses 38400. Other KWP commands use 124800.");
+                lines.Add("The ident in the file must match the ECU.");
+                lines.Add("Pin 43 has to be at +12 V, then the ECU power-cycled, before the programming wake.");
+                lines.Add("If that wake does not answer, nothing is erased.");
+                lines.Add("A longer file uses the first 49152 bytes.");
+                lines.Add("The engine is not running.");
+            }
+            else if (KwpReadWithoutLayout(request))
+            {
+                lines.Add("If you are ready to read, confirm the following things:");
+                lines.Add("1) The engine is not running.");
+                lines.Add("A held session uses kwp read cal. This command needs --layout.");
             }
             else if (request.Read && !request.Diff)
             {
@@ -1413,11 +1456,11 @@ namespace Ecuflash
                 lines.Add("Note: Some non-standard flash memory chips may prevent writing the flash memory.");
             }
 
-            if (request.Kwp)
+            if (request.Kwp && !request.Cal)
             {
                 lines.Add(KWP2000SettingsDefaults.Me75Pin121Hint);
             }
-            else
+            else if (!request.Kwp)
             {
                 lines.Add("The ECU must already be in boot mode. Ground the boot pin as power comes up, then release it.");
             }
@@ -2077,9 +2120,13 @@ namespace Ecuflash
             {
                 request.Diff = true;
             }
+            else if (mode.Equals("cal", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Cal = true;
+            }
             else if (!mode.Equals("full", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Mode must be full or diff.";
+                error = "Mode must be full, diff, or cal.";
                 return false;
             }
 
@@ -2108,12 +2155,18 @@ namespace Ecuflash
                     request.InputPath = files[0];
                     request.OutputPath = files[1];
                 }
-                else if (!TakeOneFile(files, "A read needs FILE.", "A full read takes one FILE.", out request.OutputPath, out error))
+                else if (!TakeOneFile(files,
+                    request.Cal ? "A cal read needs FILE." : "A read needs FILE.",
+                    request.Cal ? "A cal read takes one FILE." : "A full read takes one FILE.",
+                    out request.OutputPath, out error))
                 {
                     return false;
                 }
             }
-            else if (!TakeOneFile(files, "A write needs FILE.", "A write takes one FILE.", out request.InputPath, out error))
+            else if (!TakeOneFile(files,
+                request.Cal ? "A cal write needs FILE." : "A write needs FILE.",
+                request.Cal ? "A cal write takes one FILE." : "A write takes one FILE.",
+                out request.InputPath, out error))
             {
                 return false;
             }
@@ -2446,8 +2499,10 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash bootmode verify FILE");
             writer.WriteLine("       ecuflash bootmode reset");
             writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
+            writer.WriteLine("       ecuflash kwp read cal FILE");
             writer.WriteLine("       ecuflash kwp read diff BASE OUT");
             writer.WriteLine("       ecuflash kwp write <full|diff> FILE");
+            writer.WriteLine("       ecuflash kwp write cal FILE");
             writer.WriteLine("       ecuflash bootmode read full FILE");
             writer.WriteLine("       ecuflash bootmode read diff BASE OUT");
             writer.WriteLine("       ecuflash bootmode write <full|diff> FILE");
@@ -2474,9 +2529,11 @@ namespace Ecuflash
             Command(writer, "bootmode eeprom write", "Write FILE to the physical EEPROM. Asks before connecting.");
             Command(writer, "bootmode verify", "Checksum each sector of FILE. Does not read or write the chip.");
             Command(writer, "bootmode reset", "Software reset, then close the port. The boot pin chooses what starts.");
-            Command(writer, "kwp read full", "Read the layout, or the M5.9.2 calibration, to FILE.");
+            Command(writer, "kwp read full", "Read the layout to FILE. A held session uses kwp read cal.");
+            Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
             Command(writer, "kwp write full", "Write every sector from FILE.");
+            Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
             Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
@@ -2501,7 +2558,10 @@ namespace Ecuflash
             writer.WriteLine("-v shows USER status; -vv adds LOG; -vvv adds DEV; -d adds TRACE.");
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());
-            writer.WriteLine("A full KWP read with no --layout reads 0x0000-0xBFFF on a held M5.9.2 session.");
+            writer.WriteLine("kwp read cal reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
+            writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
+            writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
+            writer.WriteLine("Other KWP commands default to 124800, the highest listed rate that does not exceed --baud.");
             writer.WriteLine("KWP baud list: 124800, 52800, 38400, 10400, 9600. Boot mode defaults to 57600.");
         }
 
@@ -2650,6 +2710,7 @@ namespace Ecuflash
             public bool Read;
             public bool Verify;
             public bool Diff;
+            public bool Cal;
             public string? LayoutName;
             public string? InputPath;
             public string? OutputPath;

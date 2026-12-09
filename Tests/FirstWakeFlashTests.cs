@@ -142,7 +142,56 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Theory]
-        [InlineData(0u, "14")]
+        [InlineData(0u, 38400u)]
+        [InlineData(9600u, 10400u)]
+        [InlineData(10400u, 10400u)]
+        [InlineData(38400u, 38400u)]
+        [InlineData(52800u, 38400u)]
+        public void ProgrammingBaud_is_10400_or_38400(uint selected, uint expected)
+        {
+            Assert.Equal(expected, FirstWakeFlashCodec.ProgrammingBaud(selected));
+        }
+
+        [Fact]
+        public void PrepareCalibration_patches_a_marked_file_without_filling()
+        {
+            byte[] image = new byte[0xC000];
+            image[0] = 0x11;
+            image[0x400] = 0x22;
+            image[0x6900] = 0x00;
+            image[0x6901] = (byte)'i';
+            image[0x6902] = 0x01;
+            image[0xBF02] = 0x12;
+            image[0xBF03] = 0x34;
+            image[0xBF0A] = (byte)'A';
+            image[0xBF0B] = (byte)'B';
+            image[0xBF0C] = (byte)'C';
+
+            string status = FirstWakeFlashCodec.PrepareCalibration(image, out byte[] block);
+
+            Assert.Equal(0x11, image[0]);
+            Assert.Equal(0x22, image[0x400]);
+            Assert.Equal(0xC000, block.Length);
+            Assert.Equal(0x11, block[0]);
+            Assert.Equal(0x00, block[0xBF04]);
+            Assert.Contains("summary", status);
+            Assert.True(FirstWakeFlashCodec.IdentMatches(block, "ABC"));
+            Assert.False(FirstWakeFlashCodec.IdentMatches(block, "ZZZ"));
+        }
+
+        [Fact]
+        public void PrepareCalibration_refuses_an_unmarked_calibration_file()
+        {
+            byte[] image = new byte[0xC000];
+
+            string status = FirstWakeFlashCodec.PrepareCalibration(image, out byte[] block);
+
+            Assert.Null(block);
+            Assert.Contains("Unmarked", status);
+        }
+
+        [Theory]
+        [InlineData(0u, "50")]
         [InlineData(9600u, "14")]
         [InlineData(10400u, "14")]
         [InlineData(38400u, "50")]
@@ -237,6 +286,18 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Null(KWP1281CalibrationRead.CopyEeprom(new byte[] { 0x12, 0x68, 0x30 }));
             Assert.Contains("not found", KWP1281CalibrationRead.Describe(null));
+        }
+
+        [Fact]
+        public void Connect_greeting_stays_open_inside_the_slow_init_gap()
+        {
+            const long frequency = 1000;
+            const long limit = 1500;
+            Assert.False(KWP1281CalibrationRead.GreetingStillOpen(0, 1000, frequency, limit));
+            Assert.False(KWP1281CalibrationRead.GreetingStillOpen(1000, 500, frequency, limit));
+            Assert.True(KWP1281CalibrationRead.GreetingStillOpen(1000, 1000, frequency, limit));
+            Assert.True(KWP1281CalibrationRead.GreetingStillOpen(1000, 2499, frequency, limit));
+            Assert.False(KWP1281CalibrationRead.GreetingStillOpen(1000, 2500, frequency, limit));
         }
 
         [Fact]

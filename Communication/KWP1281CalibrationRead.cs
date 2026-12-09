@@ -20,6 +20,7 @@ Contact by Email: nyet@nyet.org
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 
@@ -36,6 +37,17 @@ namespace Communication
         public const byte ImmoEnabled = 0xA0;
         public const byte ImmoDisabled = 0x50;
         public static readonly byte[] EepromMarker = { 0x12, 0x68, 0x30, 0x12 };
+
+        // True while the connect greeting is still inside the gap before another slow init.
+        public static bool GreetingStillOpen(long startedTicks, long nowTicks, long ticksPerSecond, long limitMs)
+        {
+            if ((startedTicks == 0) || (nowTicks < startedTicks) || (ticksPerSecond <= 0) || (limitMs <= 0))
+            {
+                return false;
+            }
+
+            return ((nowTicks - startedTicks) * 1000 / ticksPerSecond) < limitMs;
+        }
 
         public static byte[] CopyEeprom(byte[] window)
         {
@@ -420,13 +432,14 @@ namespace Communication
         private bool mDtcClear;
         private Action<bool, string> mDtcFinished;
 
-        // The held connect has already gone idle. Wake again, then read faults with block 0x07.
+        // Continue a greeting that is still unanswered. Otherwise wake, then read faults with block 0x07.
         // Clear is block 0x05, and only after the first read answered.
         private bool ExchangeDtcs(bool clearAfterRead, out bool live, out string report)
         {
             live = false;
             report = "";
-            if (!WakeForKWP1281Read())
+            bool continued = UseConnectGreeting();
+            if (!continued && !WakeForKWP1281Read())
             {
                 report = "wake did not stay KWP1281";
                 return false;
@@ -435,8 +448,17 @@ namespace Communication
             live = true;
             if (!FinishGreeting())
             {
-                report = "ident did not finish";
-                return false;
+                if (!continued || !WakeForKWP1281Read())
+                {
+                    report = continued ? "wake did not stay KWP1281" : "ident did not finish";
+                    return false;
+                }
+
+                if (!FinishGreeting())
+                {
+                    report = "ident did not finish";
+                    return false;
+                }
             }
 
             PauseBeforeTesterBlock();
@@ -654,10 +676,37 @@ namespace Communication
             mKWP1281ReadProgress(percent);
         }
 
-        // The connect session goes idle before the click, and the ECU drops it.
-        // The read wakes again and sends the first block as soon as the greeting arrives.
+        private long mConnectGreetingTicks;
+
+        internal void NoteConnectGreeting()
+        {
+            mConnectGreetingTicks = Stopwatch.GetTimestamp();
+        }
+
+        internal void ClearConnectGreeting()
+        {
+            mConnectGreetingTicks = 0;
+        }
+
+        // The connect greeting is still the open dialogue. A later click wakes instead.
+        private bool UseConnectGreeting()
+        {
+            long started = mConnectGreetingTicks;
+            mConnectGreetingTicks = 0;
+            if (!KWP1281CalibrationRead.GreetingStillOpen(started, Stopwatch.GetTimestamp(), Stopwatch.Frequency, mHost.TimeBetweenSlowInitForKWP2000MS))
+            {
+                return false;
+            }
+
+            mHost.DisplayStatusMessage("KWP1281 read: continuing the connect greeting.", StatusMessageType.USER);
+            return true;
+        }
+
+        // The connect session goes idle before a later click, and the ECU drops it.
+        // A fresh greeting is continued. This wake is the idle case, and a lost calibration block.
         private bool WakeForKWP1281Read()
         {
+            ClearConnectGreeting();
             if (mKWP1281ReadCancel)
             {
                 return false;
@@ -676,7 +725,7 @@ namespace Communication
 
             byte keyByte1;
             byte keyByte2;
-            bool woke = mHost.SendSlowInit(KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS, KWP2000Interface.SlowInitDataBits.Eight, KWP2000Interface.SlowInitParity.None, out keyByte1, out keyByte2);
+            bool woke = mHost.SendSlowInit(KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS, KWP2000Interface.SlowInitDataBits.Eight, KWP2000Interface.SlowInitParity.None, out keyByte1, out keyByte2, (uint)KWP2000BaudRates.BAUD_9600, false);
             if (!woke || (keyByte1 != KWP2000Interface.KWP_1281_PROTOCOL_KEY_BYTE_1) || (keyByte2 != KWP2000Interface.KWP_1281_PROTOCOL_KEY_BYTE_2))
             {
                 mHost.DisplayStatusMessage("KWP1281 read wake did not stay KWP1281.", StatusMessageType.USER);
@@ -695,12 +744,12 @@ namespace Communication
         }
 
         // Calibration is title 3 over 0x0000-0xBFFF. The 24C02 is a separate read of the 0xC000 window.
-        // A missed block is 0x10 bytes of 0xFF. Three tries, then the hole.
+        // A missed block is 0x10 bytes of 0xFF. Ten tries on this session, then one wake.
         private bool ReadKWP1281Calibration(out byte[] calibration, out byte[] eeprom)
         {
             calibration = null;
             eeprom = null;
-            if (!WakeForKWP1281Read())
+            if (!UseConnectGreeting() && !WakeForKWP1281Read())
             {
                 return false;
             }
@@ -708,6 +757,10 @@ namespace Communication
             mHost.mKWP1281QuietBlocks = true;
             mKWP1281RecoveryWakes = 0;
             mKWP1281DeadBlocks = 0;
+            uint savedComplementGap = mHost.KWP1281_TesterMinTimeToSendByteComplementMS;
+            uint savedNextByteGap = mHost.KWP1281_TesterMinTimeToSendNextByteAfterReceivingComplementMS;
+            mHost.KWP1281_TesterMinTimeToSendByteComplementMS = 0;
+            mHost.KWP1281_TesterMinTimeToSendNextByteAfterReceivingComplementMS = 0;
             try
             {
                 if (mKWP1281EepromOnly)
@@ -744,6 +797,8 @@ namespace Communication
             }
             finally
             {
+                mHost.KWP1281_TesterMinTimeToSendByteComplementMS = savedComplementGap;
+                mHost.KWP1281_TesterMinTimeToSendNextByteAfterReceivingComplementMS = savedNextByteGap;
                 mHost.mKWP1281QuietBlocks = false;
             }
 
@@ -826,7 +881,7 @@ namespace Communication
 
         private byte[] ReadKWP1281DataBlock(byte title, int addr)
         {
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 10; attempt++)
             {
                 if (mKWP1281ReadCancel)
                 {

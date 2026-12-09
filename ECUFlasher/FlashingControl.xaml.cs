@@ -1171,8 +1171,84 @@ namespace ECUFlasher
 
         private void OnWriteEntireFlash()
         {
+            if (IsHeldKWP1281Session())
+            {
+                OnWriteCalibration();
+                return;
+            }
+
             StartWriteFlash(WriteEntireFlashCommand, false, "Confirm Full Write ECU Flash Memory",
                 FlashConfirmationKind.WriteEntire, "Full write");
+        }
+
+        private void OnWriteCalibration()
+        {
+            if (!WriteEntireFlashCommand.CanExecute(null))
+            {
+                return;
+            }
+
+            byte[] image = (FlashMemoryImage != null) ? FlashMemoryImage.RawData : null;
+            if ((image == null) || (image.Length < KWP1281CalibrationRead.CalibrationSize))
+            {
+                App.DisplayUserPrompt("Calibration Write", "Load a calibration file or a full flash.", UserPromptType.OK);
+                return;
+            }
+
+            var kwp = KwpViewModel();
+            if (kwp == null)
+            {
+                return;
+            }
+
+            uint selected = kwp.DesiredBaudRate;
+            uint programBaud = FirstWakeFlashCodec.ProgrammingBaud(selected);
+            string body = "This writes 0x0000-0xBFFF (49152 bytes) and erases that range.\n"
+                + "It does not write the rest of the flash.\n"
+                + "The programming session is at " + programBaud + ". It does not write at 9600.\n"
+                + "The ident in the file must match the ECU.\n"
+                + "Pin 43 has to be at +12 V, then the ECU power-cycled, before the programming wake.\n"
+                + "If that wake does not answer, nothing is erased.\n"
+                + "The engine is not running.";
+            if (image.Length > KWP1281CalibrationRead.CalibrationSize)
+            {
+                body += "\nThe first 49152 bytes of the loaded file are used.";
+            }
+
+            if (App.DisplayUserPrompt("Confirm Calibration Write", body, UserPromptType.OK_CANCEL) != UserPromptResult.OK)
+            {
+                return;
+            }
+
+            var operation = new CalibrationWriteOperation(kwp.KWP2000CommInterface, image, kwp.KWP2000CommInterface.Kwp1281ConnectInfo, selected);
+            StartFlashOperation(operation, OnWriteCalibrationCompleted, "Writing calibration 0x0000-0xBFFF.");
+        }
+
+        private void OnWriteCalibrationCompleted(Operation operation, bool success)
+        {
+            Dispatcher.BeginInvoke((Action)(() =>
+            {
+                var write = operation as CalibrationWriteOperation;
+                operation.CompletedOperationEvent -= this.OnWriteCalibrationCompleted;
+                string statusMessage = (write != null && !string.IsNullOrEmpty(write.ResultText))
+                    ? write.ResultText
+                    : (success ? "Calibration write succeeded. 49152 bytes, 0x0000-0xBFFF." : "Calibration write failed.");
+                if (success)
+                {
+                    var flashingTime = operation.OperationElapsedTime;
+                    statusMessage += "\nFlashing time was " + flashingTime.Hours.ToString("D2") + ":" + flashingTime.Minutes.ToString("D2") + ":" + flashingTime.Seconds.ToString("D2") + ".";
+                }
+
+                App.DisplayStatusMessage(statusMessage, StatusMessageType.USER);
+                App.DisplayUserPrompt("Writing Calibration Complete", statusMessage, UserPromptType.OK);
+                if (success)
+                {
+                    App.PercentOperationComplete = 100.0f;
+                }
+
+                App.CurrentOperation = null;
+                App.OperationInProgress = false;
+            }), null);
         }
 
         public ReactiveCommand WriteDiffFlashCommand
@@ -1264,15 +1340,18 @@ namespace ECUFlasher
         private ReactiveCommand _ReadEntireFlashCommand;
 
         // Full write stays enabled without a bin so the click can open the picker (#143).
-        // A held KWP1281 session cannot write. First-wake KWP2000 does not need an ME7 layout.
+        // A held session writes 0x0000-0xBFFF. First-wake KWP2000 does not need an ME7 layout.
         private bool CanExecuteWriteEntireFlashCommand(List<string> reasonsDisabled)
         {
             if (IsHeldKWP1281Session())
             {
-                reasonsDisabled.Add("Full Write needs the first-wake KWP2000 connection.");
-                return false;
+                WriteEntireFlashCommand.Name = "Write Calibration";
+                WriteEntireFlashCommand.Description = "Erase and write 0x0000-0xBFFF (49152 bytes). Not a full flash write.";
+                return CanExecuteFlashConnection(reasonsDisabled, false);
             }
 
+            WriteEntireFlashCommand.Name = "Full Write Flash";
+            WriteEntireFlashCommand.Description = "Write every sector of ECU flash memory with the loaded file";
             return CanExecuteFlashConnection(reasonsDisabled, !IsFirstWakeKWP2000());
         }
 
@@ -1351,7 +1430,7 @@ namespace ECUFlasher
                 {
                     if (App.DisplayUserPrompt(
                         "Confirm Calibration Read",
-                        "This reads 0x0000-0xBFFF (49152 bytes).\nIt is not a full flash read.",
+                        "This reads 0x0000-0xBFFF (49152 bytes).\nIt is not a full flash read.\nPin 43 is off +12 V.",
                         UserPromptType.OK_CANCEL) != UserPromptResult.OK)
                     {
                         return;
