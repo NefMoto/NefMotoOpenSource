@@ -3999,22 +3999,48 @@ namespace Communication
         }
     }
 
-    // 1A 9C only. No session start, timing request, seed, or reset.
+    // Idents this OTP session answers. A refused option is skipped. No session start, timing request, seed, or reset.
     public sealed class FlashStatusReadOperation : KWP2000SequencialOperation
     {
+        public static readonly byte[] Options =
+        {
+            (byte)KWP2000IdentificationOption.systemSupplierECUSoftwareNumber,
+            (byte)KWP2000IdentificationOption.systemSupplierECUSoftwareVersionNumber,
+            (byte)KWP2000IdentificationOption.calibrationDate,
+            (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber,
+        };
+
         public FlashStatusReadOperation(KWP2000Interface commInterface)
             : base(commInterface)
         {
-            mRead = new ReadECUIdentificationAction(commInterface, (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber);
-            mActionArray = new KWP2000Action[] { mRead };
+            mActionArray = Options.Select(option => (KWP2000Action)new ReadECUIdentificationAction(commInterface, option)).ToArray();
         }
+
+        public KWP2000IdentificationInfo Info { get; } = new KWP2000IdentificationInfo();
 
         public byte[] Status
         {
-            get { return mRead.IdentificationData; }
+            get
+            {
+                return Info.IdentOptionData.TryGetValue((byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber, out byte[] status) ? status : null;
+            }
         }
 
-        private readonly ReadECUIdentificationAction mRead;
+        protected override void OnActionCompleted(CommunicationAction action, bool success)
+        {
+            var read = action as ReadECUIdentificationAction;
+            if ((read != null) && success && (read.IdentificationData != null))
+            {
+                Info.IdentOptionData[read.IdentificationOption] = read.IdentificationData;
+            }
+
+            if (!success && (read != null) && read.CompletedWithoutCommunicationError)
+            {
+                success = true;
+            }
+
+            base.OnActionCompleted(action, success);
+        }
     }
 
     // The 10 81 reply chooses the writer. The key lives in that operation.
@@ -4077,7 +4103,7 @@ namespace Communication
 
         public static string IdentText(byte[] data)
         {
-            return (data == null) ? "" : new string(data.Select(b => (char)b).Where(c => (c >= ' ') && (c < 0x7F)).ToArray()).Trim();
+            return KWP2000IdentificationInfo.Printable(data);
         }
 
         protected override void OnActionCompleted(CommunicationAction action, bool success)

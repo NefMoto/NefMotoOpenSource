@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 Contact by Email: nyet@nyet.org
 */
 
+using System.Collections.Generic;
 using Communication;
 using Xunit;
 
@@ -55,6 +56,26 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(
                 "00 0F 96 04 (attempts 15, successful 150, Security lockout countdown is running)",
                 KWP2000FlashStatus.Format(new byte[] { 0x00, 0x0F, 0x96, 0x04 }));
+        }
+
+        [Fact]
+        public void Otp_info_reads_the_idents_this_session_answers()
+        {
+            Assert.Equal(new byte[] { 0x94, 0x95, 0x9B, 0x9C }, FlashStatusReadOperation.Options);
+        }
+
+        [Fact]
+        public void Option_lines_print_a_raw_ident_without_a_scaling_table()
+        {
+            var info = new KWP2000IdentificationInfo();
+            info.IdentOptionData[0x9B] = new byte[] { 0x38, 0x44, 0x30, 0x39, 0x30, 0x37, 0x35, 0x35, 0x37, 0x50, 0x20, 0x20, 0x20, 0x44, 0x30, 0x32, 0x00 };
+            info.IdentOptionData[0x9C] = new byte[] { 0x00, 0x10, 0x97, 0x00 };
+
+            List<string> lines = info.OptionLines(out bool ramProgram);
+
+            Assert.False(ramProgram);
+            Assert.Equal("0x9B, Calibration Identifier: 8D0907557P   D02", lines[0]);
+            Assert.Equal("0x9C, Flash Status: 00 10 97 00 (attempts 16, successful 151)", lines[1]);
         }
 
         [Fact]

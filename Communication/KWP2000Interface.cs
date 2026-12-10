@@ -935,6 +935,30 @@ namespace Communication
                 && (sessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
         }
 
+        // 7F 10 12 to the one 10 81 is the OTP choice.
+        bool OtpStandardSessionReply(byte service, byte responseCode)
+        {
+            if ((service != (byte)KWP2000ServiceID.StartDiagnosticSession)
+                || !SelectsProgrammingWake(Kwp1281ConnectInfo != null, CommunicationKeyByte1, CommunicationKeyByte2, CommunicationAddress, responseCode))
+            {
+                return false;
+            }
+
+            lock (mMessagesPendingSend)
+            {
+                if (mMessagesPendingSend.Count == 0)
+                {
+                    return false;
+                }
+
+                KWP2000Message request = mMessagesPendingSend.Peek();
+                return (request.mServiceID == (byte)KWP2000ServiceID.StartDiagnosticSession)
+                    && (request.mData != null)
+                    && (request.mData.Length >= 1)
+                    && (request.mData[0] == (byte)KWP2000DiagnosticSessionType.StandardSession);
+            }
+        }
+
         internal void NoteStandardSession(byte? sessionCode)
         {
             mStandardSessionCode = sessionCode;
@@ -4762,9 +4786,16 @@ connectEndTime = connectStartTime + connectTime + 3;
                                         bool inProgress = (responseCode == (byte)KWP2000ResponseCode.RoutineNotCompleteOrServiceInProgress)
                                             || (responseCode == (byte)KWP2000ResponseCode.RequestCorrectlyReceived_ResponsePending)
                                             || (responseCode == (byte)KWP2000ResponseCode.Busy_RepeastRequest);
-                                        DisplayStatusMessage("Received negative response for service ID: " + GetServiceIDString(message.mData[0])
-                                            + ", with response code: " + GetResponseCodeString(responseCode),
-                                            inProgress ? StatusMessageType.TRACE : StatusMessageType.LOG);
+                                        if (OtpStandardSessionReply(message.mData[0], responseCode))
+                                        {
+                                            DisplayStatusMessage("10 81 was refused with 7F 10 12. The session stays open.", StatusMessageType.USER);
+                                        }
+                                        else
+                                        {
+                                            DisplayStatusMessage("Received negative response for service ID: " + GetServiceIDString(message.mData[0])
+                                                + ", with response code: " + GetResponseCodeString(responseCode),
+                                                inProgress ? StatusMessageType.TRACE : StatusMessageType.LOG);
+                                        }
 
                                         if (responseCode == (byte)KWP2000ResponseCode.RequestCorrectlyReceived_ResponsePending)
                                         {

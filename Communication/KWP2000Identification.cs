@@ -731,6 +731,10 @@ namespace Communication
                 {
                     value = optionValue.ToString();
                 }
+                else if (IdentOptionData.TryGetValue(identOption, out byte[] raw))
+                {
+                    value = Printable(raw);
+                }
 
                 if (!ramProgram && KWP2000RamProgramIdent.ContainsRamProgramIdent(value))
                 {
@@ -741,6 +745,11 @@ namespace Communication
             }
 
             return lines;
+        }
+
+        public static string Printable(byte[] data)
+        {
+            return (data == null) ? "" : new string(data.Select(b => (char)b).Where(c => (c >= ' ') && (c < 0x7F)).ToArray()).Trim();
         }
     }
 

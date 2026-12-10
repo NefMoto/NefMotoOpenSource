@@ -363,7 +363,7 @@ namespace Ecuflash
                 if (!kwp.StandardSessionNoted)
                 {
                     var probe = new StandardSessionProbeOperation(kwp);
-                    WaitForOperation(probe, "Reading the standard session reply.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
                     if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
                     {
                         return 1;
@@ -390,16 +390,14 @@ namespace Ecuflash
         static int ReadOtpLockout(KWP2000Interface kwp, ManualResetEvent terminated, string? outputPath)
         {
             var read = new FlashStatusReadOperation(kwp);
-            bool readStatus = WaitForOperation(read, "Reading flash status.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+            bool readStatus = WaitForOperation(read, "Reading ECU identification.", () => ReleaseKwp(kwp, terminated), showPercent: false);
             if (!readStatus || (read.Status == null) || (read.Status.Length == 0))
             {
                 Error("Flash status 0x1A 0x9C was not read.");
                 return 1;
             }
 
-            var info = new KWP2000IdentificationInfo();
-            info.IdentOptionData[(byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber] = read.Status;
-            return PrintKwpInfo(info, outputPath);
+            return PrintKwpInfo(read.Info, outputPath);
         }
 
         static int PrintKwpInfo(KWP2000IdentificationInfo identInfo, string? outputPath)
