@@ -324,6 +324,12 @@ namespace ECUFlasher
         {
             if (message != null)
             {
+                if (KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
+                {
+                    SetPercentBar(slowInitPercent);
+                    return;
+                }
+
                 if ((messageType == StatusMessageType.USER)
                     || (messageType == StatusMessageType.ERROR)
                     || (messageType == StatusMessageType.PROGRESS))

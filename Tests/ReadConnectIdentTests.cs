@@ -76,6 +76,17 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void Slow_init_percent_tracks_bits()
+        {
+            Assert.Equal(10, KWP2000Interface.SlowInitBitPercent(1, 10));
+            Assert.Equal(100, KWP2000Interface.SlowInitBitPercent(10, 10));
+            Assert.Equal("Slow init 10%.", KWP2000Interface.SlowInitPercentMessage(10));
+            Assert.True(KWP2000Interface.TryParseSlowInitPercent("Slow init 10%.", out int percent));
+            Assert.Equal(10, percent);
+            Assert.False(KWP2000Interface.TryParseSlowInitPercent("Slow init done.", out _));
+        }
+
+        [Fact]
         public void Mode_07_request_is_one_frame()
         {
             Assert.Equal(new byte[] { 0x68, 0x6A, 0xF1, 0x07, 0xCA }, ObdStoredDtc.ModeRequest(0x07));
@@ -145,6 +156,24 @@ namespace NefMotoOpenSource.Tests
         public void RamProgramIdent_detected_in_ident_text(string text, bool expected)
         {
             Assert.Equal(expected, KWP2000RamProgramIdent.ContainsRamProgramIdent(text));
+        }
+
+        [Fact]
+        public void Held_ident_lines_keep_each_connect_block()
+        {
+            List<string> lines = KWP2000Interface.IdentLinesForPrint(
+                new[] { "PART      ", "1.8L R4 ENGINE" },
+                "PART      ");
+
+            Assert.Equal(new[] { "PART", "1.8L R4 ENGINE" }, lines);
+        }
+
+        [Fact]
+        public void Held_ident_lines_fall_back_to_the_greeting()
+        {
+            List<string> lines = KWP2000Interface.IdentLinesForPrint(null, "PART      ");
+
+            Assert.Equal(new[] { "PART" }, lines);
         }
     }
 }

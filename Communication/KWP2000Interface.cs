@@ -1144,6 +1144,34 @@ namespace Communication
             return "Waiting " + secondsLeft + " s of " + secondsTotal + ".";
         }
 
+        internal static int SlowInitBitPercent(int bitsDone, int bitsTotal)
+        {
+            if ((bitsTotal <= 0) || (bitsDone <= 0))
+            {
+                return 0;
+            }
+
+            return Math.Min(100, (bitsDone * 100) / bitsTotal);
+        }
+
+        public static string SlowInitPercentMessage(int percent)
+        {
+            return "Slow init " + percent + "%.";
+        }
+
+        public static bool TryParseSlowInitPercent(string message, out int percent)
+        {
+            percent = 0;
+            const string prefix = "Slow init ";
+            if (string.IsNullOrEmpty(message) || !message.StartsWith(prefix, StringComparison.Ordinal) || !message.EndsWith("%.", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string body = message.Substring(prefix.Length, message.Length - prefix.Length - 2);
+            return int.TryParse(body, out percent) && (percent >= 0) && (percent <= 100);
+        }
+
         public static bool TryParseIdleWait(string message, out int secondsLeft, out int secondsTotal)
         {
             secondsLeft = 0;
@@ -1648,6 +1676,7 @@ namespace Communication
                         //this way we can respect the old settings when we start connecting
                         shouldReset = true;
                         Kwp1281ConnectInfo = null;
+                        mKwp1281IdentLines.Clear();
                         mStandardSessionCode = null;
                         mStandardSessionProbed = false;
                     }
@@ -1849,7 +1878,7 @@ namespace Communication
             };
         }
 
-        protected bool SendSlowInitAddress_UsingBreak(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out uint numPreceedingBytesToIgnore)
+        protected bool SendSlowInitAddress_UsingBreak(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out uint numPreceedingBytesToIgnore, bool reportPercent)
         {
             bool success = false;
             numPreceedingBytesToIgnore = 0;
@@ -1883,6 +1912,18 @@ namespace Communication
                 watch.Start();
                 long previousBitEndMs = 0;
                 long maxOvershootMs = 0;
+                int slowInitBitsTotal = 2 + (int)numDataBits + ((parity != SlowInitParity.None) ? 1 : 0);
+                int slowInitBitsDone = 0;
+                void NoteSlowInitBit()
+                {
+                    if (!reportPercent)
+                    {
+                        return;
+                    }
+
+                    slowInitBitsDone++;
+                    DisplayStatusMessage(SlowInitPercentMessage(SlowInitBitPercent(slowInitBitsDone, slowInitBitsTotal)), StatusMessageType.PROGRESS);
+                }
                 void LogSlowInitBitPeriod(string bitLabel, bool lineLow, bool setBreakToggled)
                 {
                     if (!EnableSlowInitTimingLog)
@@ -1914,6 +1955,7 @@ namespace Communication
 
                 long currentBitEndTime = FIVE_BAUD_BIT_TIME_TICKS;
                 WaitBit(currentBitEndTime);
+                NoteSlowInitBit();
                 LogSlowInitBitPeriod("start", isLow, true);
 
                 int numHighBits = 0;
@@ -1949,6 +1991,7 @@ namespace Communication
 
                     currentBitEndTime += FIVE_BAUD_BIT_TIME_TICKS;
                     WaitBit(currentBitEndTime);
+                    NoteSlowInitBit();
                     LogSlowInitBitPeriod("D" + y + "=" + (isHighBit ? "1" : "0"), isLow, setBreakToggled);
                 }
 
@@ -1980,6 +2023,7 @@ namespace Communication
 
                     currentBitEndTime += FIVE_BAUD_BIT_TIME_TICKS;
                     WaitBit(currentBitEndTime);
+                    NoteSlowInitBit();
                     LogSlowInitBitPeriod("parity", isLow, setBreakToggled);
                 }
 
@@ -1993,6 +2037,7 @@ namespace Communication
                     isLow = false;
                 }
 
+                NoteSlowInitBit();
                 LogSlowInitBitPeriod("stop", isLow, stopSetBreakToggled);
 
                 //currentBitEndTime += FIVE_BAUD_BIT_TIME_TICKS;
@@ -2146,7 +2191,7 @@ namespace Communication
             return false;
         }
 
-        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true, uint syncReadTimeoutMs = 0)
+        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true, uint syncReadTimeoutMs = 0, bool reportPercent = true)
         {
             uint PRIMARY_SLOW_INIT_BAUD_RATE = listenBaud;
             const uint SECONDARY_SLOW_INIT_BAUD_RATE = 9600;
@@ -2182,20 +2227,12 @@ namespace Communication
                         + ", format=" + (int)numDataBits + SlowInitParityLabel(parity).Substring(0, 1) + "1"
                         + ", post-address baud=" + currentBaudRate + ".", StatusMessageType.LOG);
 
-                    bool sentSlowInitAddress;
-                    if (mCommunicationDevice.Type == DeviceType.CH340)
+                    bool sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore, reportPercent);
+                    if (!sentSlowInitAddress && (mCommunicationDevice.Type == DeviceType.CH340))
                     {
-                        sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
-                        if (!sentSlowInitAddress)
-                        {
-                            DisplayStatusMessage("CH340 slow init: break-toggle send failed, trying low-baud UART.", StatusMessageType.LOG);
-                            addressSendPath = "CH340 low-baud UART";
-                            sentSlowInitAddress = SendSlowInitAddress_CH340_UsingLowBaudUart(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
-                        }
-                    }
-                    else
-                    {
-                        sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
+                        DisplayStatusMessage("CH340 slow init: break-toggle send failed, trying low-baud UART.", StatusMessageType.LOG);
+                        addressSendPath = "CH340 low-baud UART";
+                        sentSlowInitAddress = SendSlowInitAddress_CH340_UsingLowBaudUart(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
                     }
 
                     if (!sentSlowInitAddress)
@@ -3038,17 +3075,14 @@ namespace Communication
         private bool KWP1281RunShortSession()
         {
             bool sendOK = true;
-            string ASCIIData = "";
 
             LogSlowInitHandshakePhase("KWP1281 session start");
 
-            bool success = mCommunicationDevice.SetTimeouts(KWP1281_ECU_BYTE_READ_TIMEOUT_MS, FTDIDeviceWriteTimeOutMs);
-            success &= mCommunicationDevice.SetDataCharacteristics(DataBits.Bits8, StopBits.Bits1, Parity.None);
+            mCommunicationDevice.SetTimeouts(KWP1281_ECU_BYTE_READ_TIMEOUT_MS, FTDIDeviceWriteTimeOutMs);
+            mCommunicationDevice.SetDataCharacteristics(DataBits.Bits8, StopBits.Bits1, Parity.None);
 
             while (sendOK)
             {
-                byte lastBlockCounter = 0;
-
                 KWP1281Block messageBlock = null;
                 sendOK = KWP1281ReadBlock(out messageBlock);
 
@@ -3058,16 +3092,10 @@ namespace Communication
                     stopwatch.Start();
                     long overshootMs = WaitUntilElapsedMs(stopwatch, KWP1281_TesterMinTimeToSendResponseMessageMS);
 
-                    lastBlockCounter = messageBlock.mBlockCounter;
-
                     if (messageBlock.mBlockTitle != (byte)KWP1281BlockTitle.Acknowledge)
                     {
                         sendOK = KWP1281SendAckBlock(messageBlock);
-                        if (sendOK)
-                        {
-                            lastBlockCounter++;
-                        }
-                        else
+                        if (!sendOK)
                         {
                             DisplayStatusMessage("Failed to send acknowledgement block", StatusMessageType.DEV);
                         }
@@ -3077,14 +3105,10 @@ namespace Communication
                         KWP1281Block endBlock = new KWP1281Block();
                         endBlock.mBlockTitle = (byte)KWP1281BlockTitle.RequestEndCommunication;
                         endBlock.mBlockData = null;
-                        endBlock.mBlockCounter = (byte)(lastBlockCounter + 1);
+                        endBlock.mBlockCounter = (byte)(messageBlock.mBlockCounter + 1);
 
                         sendOK = KWP1281SendBlock(endBlock);
-                        if (sendOK)
-                        {
-                            lastBlockCounter++;
-                        }
-                        else
+                        if (!sendOK)
                         {
                             DisplayStatusMessage("Failed to send end block", StatusMessageType.DEV);
                         }
@@ -3100,7 +3124,7 @@ namespace Communication
                     //check for ASCII block
                     if (messageBlock.mBlockTitle == (byte)KWP1281BlockTitle.ASCIIData)
                     {
-                        ASCIIData += Kwp1281IdentBlockToAscii(messageBlock.mBlockData);
+                        mKwp1281IdentLines.Add(Kwp1281IdentBlockToAscii(messageBlock.mBlockData));
                     }
                 }
                 else
@@ -3109,11 +3133,12 @@ namespace Communication
                 }
             }
 
-            if ((ASCIIData.Length > 0) && sendOK)
+            string ident = string.Concat(mKwp1281IdentLines);
+            if ((ident.Length > 0) && sendOK)
             {
-                Kwp1281ConnectInfo = ASCIIData;
-                DisplayStatusMessage("KWP1281 connect info: " + ASCIIData, StatusMessageType.USER);
-                if (KWP2000RamProgramIdent.ContainsRamProgramIdent(ASCIIData))
+                Kwp1281ConnectInfo = ident;
+                DisplayStatusMessage("KWP1281 connect info: " + ident, StatusMessageType.USER);
+                if (KWP2000RamProgramIdent.ContainsRamProgramIdent(ident))
                 {
                     DisplayStatusMessage(KWP2000RamProgramIdent.UserStatusMessage, StatusMessageType.USER);
                 }
@@ -3123,7 +3148,7 @@ namespace Communication
                 DisplayStatusMessage("Failed to read KWP1281 connect info.", StatusMessageType.USER);
             }
 
-            success &= mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
+            mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
 
             return sendOK;
         }
@@ -3198,8 +3223,45 @@ namespace Communication
         internal bool mKWP1281QuietBlocks;
         internal byte mKWP1281BlockCounter;
 
-        // ASCII ident from this attempt's KWP1281 session, or null if none ran.
+        // Greeting block after a held wake. The calibration write matches this string.
         public string Kwp1281ConnectInfo { get; private set; }
+
+        // ASCII blocks from the short connect. The held greeting does not replace these.
+        private readonly List<string> mKwp1281IdentLines = new List<string>();
+
+        internal static List<string> IdentLinesForPrint(IEnumerable<string> blocks, string greeting)
+        {
+            var lines = new List<string>();
+            if (blocks != null)
+            {
+                foreach (string block in blocks)
+                {
+                    AddIdentLine(lines, block);
+                }
+            }
+
+            if (lines.Count == 0)
+            {
+                AddIdentLine(lines, greeting);
+            }
+
+            return lines;
+        }
+
+        public List<string> HeldConnectLines()
+        {
+            return IdentLinesForPrint(mKwp1281IdentLines, Kwp1281ConnectInfo);
+        }
+
+        private static void AddIdentLine(List<string> lines, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            lines.Add(text.TrimEnd());
+        }
 
 
         // Key bytes from one slow-init wake.
@@ -3262,7 +3324,7 @@ namespace Communication
                 long overshootMs = WaitUntilElapsedMs(watch, idleTime);
 
                 DisplayStatusMessage("Connecting to address 0x" + mConnectAddress.ToString("X2") + ".", StatusMessageType.USER);
-                slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
+                slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2, reportPercent: false);
                 LogWaitUntilOvershoot("slow-init-idle", idleTime, overshootMs);
 
                 if (slowInitSuccess)

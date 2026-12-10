@@ -388,6 +388,11 @@ namespace Ecuflash
         {
             return WithKwp(request, device, (kwp, terminated) =>
             {
+                if (kwp.IsHeldKWP1281Session)
+                {
+                    return FinishProductLines(kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
+                }
+
                 if (!kwp.StandardSessionNoted)
                 {
                     var probe = new StandardSessionProbeOperation(kwp);
@@ -2843,7 +2848,13 @@ namespace Ecuflash
 
             if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out _))
             {
-                WriteIdleCountdown(message, secondsLeft == 0);
+                WriteRewritten(message, secondsLeft == 0);
+                return;
+            }
+
+            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
+            {
+                WritePercent(slowInitPercent, slowInitPercent >= 100);
                 return;
             }
 
@@ -2902,24 +2913,21 @@ namespace Ecuflash
 
         static void WritePercent(float percentComplete)
         {
-            string text = Math.Floor(percentComplete).ToString("f0") + "%";
+            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", false);
+        }
+
+        static void WritePercent(float percentComplete, bool done)
+        {
+            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", done);
+        }
+
+        static void WriteRewritten(string text, bool done)
+        {
             lock (LogLock)
             {
                 LineColumns = Math.Max(LineColumns, Math.Max(PercentColumns, text.Length));
                 Console.Error.Write('\r');
                 Console.Error.Write(text.PadRight(LineColumns));
-                Console.Error.Flush();
-                PercentOnLine = true;
-            }
-        }
-
-        static void WriteIdleCountdown(string message, bool done)
-        {
-            lock (LogLock)
-            {
-                LineColumns = Math.Max(LineColumns, message.Length);
-                Console.Error.Write('\r');
-                Console.Error.Write(message.PadRight(LineColumns));
                 if (done)
                 {
                     Console.Error.WriteLine();
