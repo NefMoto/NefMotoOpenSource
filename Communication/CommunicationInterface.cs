@@ -722,7 +722,15 @@ namespace Communication
                 Debug.Fail("Error processing event handler completion: " + e.Message);
             }
 
-            if (Interlocked.Decrement(ref mNumQueuedEventHandlersInProgress) == 0)
+            int remaining = Interlocked.Decrement(ref mNumQueuedEventHandlersInProgress);
+            if (remaining < 0)
+            {
+                // A disconnect cleared the count while this handler was still finishing.
+                Interlocked.Exchange(ref mNumQueuedEventHandlersInProgress, 0);
+                remaining = 0;
+            }
+
+            if (remaining == 0)
             {
                 // Prevent recursion using ThreadPool (like old BeginInvoke pattern)
                 ThreadPool.QueueUserWorkItem(_ => TriggerNextQueuedEvent());
