@@ -18,7 +18,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 Contact by Email: nyet@nyet.org
 */
 
-using System.Collections.Generic;
 using Communication;
 using Xunit;
 
@@ -56,6 +55,61 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(
                 "00 0F 96 04 (attempts 15, successful 150, Security lockout countdown is running)",
                 KWP2000FlashStatus.Format(new byte[] { 0x00, 0x0F, 0x96, 0x04 }));
+        }
+
+        [Fact]
+        public void Mode_03_request_is_one_frame()
+        {
+            Assert.Equal(new byte[] { 0x68, 0x6A, 0xF1, 0x03, 0xC6 }, ObdStoredDtc.Mode03Request());
+        }
+
+        [Fact]
+        public void Idle_wait_message_counts_down()
+        {
+            Assert.Equal("Waiting 4 s of 5.", KWP2000Interface.IdleWaitMessage(4, 5));
+            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 4 s of 5.", out int left, out int total));
+            Assert.Equal(4, left);
+            Assert.Equal(5, total);
+            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 0 s of 5.", out left, out total));
+            Assert.Equal(0, left);
+            Assert.False(KWP2000Interface.TryParseIdleWait("Waiting for the previous tester response timeout to expire.", out _, out _));
+        }
+
+        [Fact]
+        public void Mode_07_request_is_one_frame()
+        {
+            Assert.Equal(new byte[] { 0x68, 0x6A, 0xF1, 0x07, 0xCA }, ObdStoredDtc.ModeRequest(0x07));
+        }
+
+        [Fact]
+        public void Mode_07_reply_is_the_captured_pending_list()
+        {
+            byte[] reply = { 0x48, 0x6B, 0x10, 0x47, 0x15, 0x44, 0x01, 0x23, 0x00, 0x00, 0x87 };
+            Assert.True(ObdStoredDtc.TryParse(reply, out List<ushort> found));
+            Assert.Equal(new ushort[] { 0x1544, 0x0123 }, found);
+        }
+
+        [Fact]
+        public void Scan_tool_keywords_are_08_or_94()
+        {
+            Assert.True(ObdStoredDtc.Keywords(0x08, 0x08));
+            Assert.True(ObdStoredDtc.Keywords(0x94, 0x94));
+            Assert.True(ObdStoredDtc.Keywords(0x14, 0x14));
+            Assert.False(ObdStoredDtc.Keywords(0x6F, 0x0F));
+        }
+
+        [Fact]
+        public void Mode_03_empty_list_and_one_fault()
+        {
+            byte[] empty = { 0x48, 0x6B, 0x10, 0x43, 0x00, 0x00, 0x00 };
+            empty[6] = (byte)(empty[0] + empty[1] + empty[2] + empty[3] + empty[4] + empty[5]);
+            Assert.True(ObdStoredDtc.TryParse(empty, out List<ushort> none));
+            Assert.Empty(none);
+
+            byte[] one = { 0x48, 0x6B, 0x10, 0x43, 0x01, 0x23, 0x00 };
+            one[6] = (byte)(one[0] + one[1] + one[2] + one[3] + one[4] + one[5]);
+            Assert.True(ObdStoredDtc.TryParse(one, out List<ushort> found));
+            Assert.Equal(new ushort[] { 0x0123 }, found);
         }
 
         [Fact]

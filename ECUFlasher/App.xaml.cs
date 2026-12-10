@@ -331,6 +331,12 @@ namespace ECUFlasher
                     mStatusTextBuilder.AppendLine(message);
                     OnPropertyChanged(new PropertyChangedEventArgs("StatusText"));
                 }
+
+                if (KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out int secondsTotal))
+                {
+                    float done = (secondsTotal <= 0) ? 100f : (100f * (secondsTotal - secondsLeft) / secondsTotal);
+                    SetPercentBar(done);
+                }
             }
         }
 

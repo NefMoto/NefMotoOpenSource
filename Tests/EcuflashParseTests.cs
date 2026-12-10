@@ -155,6 +155,18 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void Kwp_dtc_obd_is_its_own_session()
+        {
+            Program.Request request = Parse("kwp", "dtc", "obd", "--usb", "0", "dtcs.txt");
+            Assert.True(request.DtcObd);
+            Assert.False(request.DtcRead);
+            Assert.False(request.DtcClear);
+            Assert.False(request.Fast);
+            Assert.Equal(0, request.UsbIndex);
+            Assert.Equal("dtcs.txt", request.OutputPath);
+        }
+
+        [Fact]
         public void Kwp_dtc_clear_is_a_kwp_command()
         {
             Program.Request request = Parse("KWP", "DTC", "CLEAR");
@@ -185,7 +197,8 @@ namespace NefMotoOpenSource.Tests
 
         [Theory]
         [InlineData("bootmode dtc read", "DTC read and clear are KWP commands.")]
-        [InlineData("kwp dtc write", "DTC command must be read or clear.")]
+        [InlineData("kwp dtc write", "DTC command must be read, obd, or clear.")]
+        [InlineData("kwp dtc obd --fast", "kwp dtc obd does not take --fast.")]
         [InlineData("kwp dtc read -i image.bin", "Unknown option -i.")]
         [InlineData("kwp dtc read --layout 29F800BB", "dtc does not take --layout, --no-verify, or an EEPROM part.")]
         [InlineData("kwp dtc clear dtcs.txt", "dtc clear does not take a file.")]
@@ -202,7 +215,7 @@ namespace NefMotoOpenSource.Tests
         [InlineData("bootmode lockout clear --layout 29F800BB", "lockout clear does not take --layout.")]
         [InlineData("bootmode lockout clear --slow", "--slow applies to KWP.")]
         [InlineData("kwp info --95p08", "An EEPROM part applies to bootmode immo off, lockout clear, eeprom read, or eeprom write.")]
-        [InlineData("kwp read dtc", "Pass kwp dtc read, kwp dtc clear, bootmode immo off, or bootmode lockout clear.")]
+        [InlineData("kwp read dtc", "Pass kwp dtc read, kwp dtc obd, kwp dtc clear, bootmode immo off, or bootmode lockout clear.")]
         [InlineData("bootmode immo off --95p08 --95p08", "EEPROM part was given twice.")]
         [InlineData("bootmode immo off --95p08 --95160", "EEPROM part was given twice.")]
         [InlineData("bootmode lockout clear --95p08 --95160", "EEPROM part was given twice.")]
@@ -274,6 +287,34 @@ namespace NefMotoOpenSource.Tests
             Assert.True(write.Cal);
             Assert.False(write.Read);
             Assert.Equal("image.bin", write.InputPath);
+        }
+
+        [Fact]
+        public void Eeprom_read_parses_on_kwp()
+        {
+            Program.Request request = Parse("kwp", "read", "eeprom", "out.bin", "--slow");
+            Assert.True(request.Kwp);
+            Assert.True(request.Read);
+            Assert.True(request.HeldEeprom);
+            Assert.True(request.Slow);
+            Assert.False(request.Cal);
+            Assert.False(request.EepromRead);
+            Assert.Equal("out.bin", request.OutputPath);
+            Assert.Null(request.EepromPart);
+        }
+
+        [Theory]
+        [InlineData("kwp read eeprom", "kwp read eeprom needs FILE.")]
+        [InlineData("kwp read eeprom a.bin b.bin", "kwp read eeprom takes one FILE.")]
+        [InlineData("kwp write eeprom a.bin", "Pass kwp read eeprom FILE.")]
+        [InlineData("bootmode read eeprom a.bin", "Pass bootmode eeprom read FILE.")]
+        [InlineData("kwp read eeprom out.bin --95040", "An EEPROM part applies to bootmode immo off, lockout clear, eeprom read, or eeprom write.")]
+        [InlineData("kwp read eeprom out.bin --24C04", "Unknown option --24C04.")]
+        [InlineData("bootmode eeprom read a.bin --24C04", "Unknown option --24C04.")]
+        public void Kwp_eeprom_read_rejects_a_bad_command(string command, string expected)
+        {
+            Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
+            Assert.Equal(expected, error);
         }
 
         [Theory]

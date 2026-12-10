@@ -127,7 +127,7 @@ Not saved (reset when you restart the app):
 
 On a handoff image with the engine running, slow init at `0x01` answers KWP1281 twice. Connect holds that session. It does not try `0x11` and it does not change baud. Read DTCs uses the KWP1281 block titles. To reach KWP2000, set the slow address to `0x11` or use fast init. With the engine stopped, the second `0x01` is already KWP2000 and stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same. Both of those KWP2000 connects are the ME7 writer. They log the same key bytes as the M5.9.2 OTP boot. The speed-byte writer is only a refused `10 81` ([M5.9.2](../M5.9.2.md)).
 
-ME7.8 `0261206241`, `0261206579`, and `0261208300`, and ME7.4.4 `0261208376`, have no `0x01` record. Their KWP2000 record is `0x11`, so set the slow address to `0x11`. The seven `0261204790` ME7.2 files have no address record in the external image. Details are in [KWP2000](../KWP2000.md).
+Three ME7.8 images and one ME7.4.4 image have no `0x01` record. Their KWP2000 record is `0x11`, so set the slow address to `0x11`. Seven ME7.2 images have no address record in the external image. Details are in [KWP2000](../KWP2000.md).
 
 **On the bench:** direct K-line to the ECU, stable ground and +12 V, adapter in dumb mode.
 

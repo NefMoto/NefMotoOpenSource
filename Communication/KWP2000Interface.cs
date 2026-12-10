@@ -992,6 +992,129 @@ namespace Communication
             mFirstWakeFlashWakeRequested = true;
         }
 
+        // One 0x33 slow init. Mode 03, then mode 07. The device is closed. No second wake.
+        // True when this device was opened. codes is null when that wake did not return a list.
+        public bool ReadObdStoredDtcs(out IReadOnlyList<ushort> codes)
+        {
+            codes = null;
+            if ((SelectedDeviceInfo == null) || (ConnectionStatus != ConnectionStatusType.CommunicationTerminated))
+            {
+                return false;
+            }
+
+            if (!OpenObdProbeDevice())
+            {
+                return false;
+            }
+
+            var found = new List<ushort>();
+            bool any = false;
+            try
+            {
+                if (mCommunicationDevice.Type == DeviceType.CH340)
+                {
+                    if (!Ch340CommunicationDevice.ApplyKklDtrPulse(mCommunicationDevice)
+                        || !Ch340CommunicationDevice.RestoreKwp2000ControlLines(mCommunicationDevice))
+                    {
+                        DisplayStatusMessage("Address 0x33: CH340 KKL DTR setup failed.", StatusMessageType.LOG);
+                        return true;
+                    }
+                }
+
+                byte keyByte1;
+                byte keyByte2;
+                bool talked = SendSlowInit(ObdStoredDtc.Address, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2, 10400, false, (uint)SlowInitConnectionTiming.W1Max + 400);
+                if (!talked)
+                {
+                    DisplayStatusMessage("Address 0x33 did not answer.", StatusMessageType.USER);
+                    return true;
+                }
+
+                if (!ObdStoredDtc.Keywords(keyByte1, keyByte2))
+                {
+                    DisplayStatusMessage("Address 0x33 key bytes are 0x" + keyByte1.ToString("X2") + " 0x" + keyByte2.ToString("X2") + ". The mode frames were not sent.", StatusMessageType.USER);
+                    return true;
+                }
+
+                if (!ReadObdAddressComplement())
+                {
+                    return true;
+                }
+
+                any = ReadObdMode(0x03, found);
+                any = ReadObdMode(0x07, found) || any;
+            }
+            finally
+            {
+                if (mCommunicationDevice != null)
+                {
+                    lock (mCommunicationDevice)
+                    {
+                        mCommunicationDevice.SetBreak(false);
+                    }
+                }
+
+                CloseCommunicationDevice();
+            }
+
+            if (any)
+            {
+                codes = found;
+                DisplayStatusMessage("Address 0x33 DTCs: " + found.Count + ".", StatusMessageType.USER);
+            }
+
+            return true;
+        }
+
+        private bool OpenObdProbeDevice()
+        {
+            KillSendReceiveThread();
+            if (!OpenCommunicationDevice(SelectedDeviceInfo))
+            {
+                DisplayStatusMessage("Could not open " + (SelectedDeviceInfo?.Type.ToString() ?? "communication") + " device.", StatusMessageType.USER);
+                return false;
+            }
+
+            bool setup = true;
+            setup &= mCommunicationDevice.SetDataCharacteristics(DataBits.Bits8, StopBits.Bits1, Parity.None);
+            setup &= mCommunicationDevice.SetFlowControl(FlowControl.None);
+            mCommunicationDevice.SetLatency(2);
+            setup &= mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
+            setup &= mCommunicationDevice.SetDTR(true);
+            setup &= mCommunicationDevice.SetRTS(false);
+            setup &= mCommunicationDevice.SetBreak(false);
+            mCommunicationDevice.SetBitMode(0xFF, BitMode.Reset);
+            setup &= mCommunicationDevice.SetBaudRate(DEFAULT_COMMUNICATION_BAUD_RATE);
+            setup &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
+            if (!setup)
+            {
+                DisplayStatusMessage("Failed to setup " + (mCommunicationDevice?.Type.ToString() ?? "communication") + " device.", StatusMessageType.USER);
+                CloseCommunicationDevice();
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool ReadObdAddressComplement()
+        {
+            byte[] one = new byte[1];
+            uint read = 0;
+            mCommunicationDevice.SetTimeouts(ObdStoredDtc.AddressComplementTimeoutMs, FTDIDeviceWriteTimeOutMs);
+            bool ok = mCommunicationDevice.Read(one, 1, ref read, (uint)ObdStoredDtc.AddressComplementTimeoutMs) && (read == 1);
+            byte expected = unchecked((byte)~ObdStoredDtc.Address);
+            DisplayStatusMessage("Address 0x33 complement: read=" + read
+                + ", value=0x" + ((read > 0) ? one[0].ToString("X2") : "??")
+                + ", expected=0x" + expected.ToString("X2") + ".", StatusMessageType.LOG);
+            if (!ok || (one[0] != expected))
+            {
+                DisplayStatusMessage("Address 0x33 did not send the address complement. The mode frames were not sent.", StatusMessageType.USER);
+                return false;
+            }
+
+            return true;
+        }
+
         internal KWP2000Message TakeFirstWakeFlashFastStartMessage()
         {
             KWP2000Message message = mFirstWakeFlashFastStartMessage;
@@ -1002,6 +1125,98 @@ namespace Communication
         private bool mFirstWakeFlashWakeRequested;
         private Action<bool> mFirstWakeFlashWakeFinished;
         private KWP2000Message mFirstWakeFlashFastStartMessage;
+        private bool mFirstWakeFlashStartSent;
+
+        // A fast init does not reset an open session. Wait out the tester timeout first.
+        public static int RemainingTesterTimeoutMs(bool timerRunning, long elapsedMs, long limitMs)
+        {
+            if (!timerRunning || (elapsedMs < 0) || (elapsedMs >= limitMs))
+            {
+                return 0;
+            }
+
+            return (int)(limitMs - elapsedMs);
+        }
+
+        // "Waiting 4 s of 5." PROGRESS drives the CLI countdown and the GUI bar.
+        public static string IdleWaitMessage(int secondsLeft, int secondsTotal)
+        {
+            return "Waiting " + secondsLeft + " s of " + secondsTotal + ".";
+        }
+
+        public static bool TryParseIdleWait(string message, out int secondsLeft, out int secondsTotal)
+        {
+            secondsLeft = 0;
+            secondsTotal = 0;
+            const string prefix = "Waiting ";
+            const string middle = " s of ";
+            if (string.IsNullOrEmpty(message) || !message.StartsWith(prefix) || !message.EndsWith("."))
+            {
+                return false;
+            }
+
+            string body = message.Substring(prefix.Length, message.Length - prefix.Length - 1);
+            int split = body.IndexOf(middle, StringComparison.Ordinal);
+            if (split <= 0)
+            {
+                return false;
+            }
+
+            return int.TryParse(body.Substring(0, split), out secondsLeft)
+                && int.TryParse(body.Substring(split + middle.Length), out secondsTotal)
+                && (secondsTotal > 0)
+                && (secondsLeft >= 0)
+                && (secondsLeft <= secondsTotal);
+        }
+
+        private void WaitOutTesterTimeout(int waitMs)
+        {
+            if (waitMs <= 0)
+            {
+                return;
+            }
+
+            int totalSeconds = (waitMs + 999) / 1000;
+            var watch = Stopwatch.StartNew();
+            int shown = -1;
+            while (true)
+            {
+                int leftMs = waitMs - (int)watch.ElapsedMilliseconds;
+                if (leftMs < 0)
+                {
+                    leftMs = 0;
+                }
+
+                int leftSeconds = (leftMs + 999) / 1000;
+                if (leftSeconds != shown)
+                {
+                    shown = leftSeconds;
+                    DisplayStatusMessage(IdleWaitMessage(leftSeconds, totalSeconds), StatusMessageType.PROGRESS);
+                }
+
+                if (leftMs <= 0)
+                {
+                    break;
+                }
+
+                Thread.Sleep(Math.Min(200, leftMs));
+            }
+        }
+
+        private void WaitForPreviousTesterTimeout()
+        {
+            int waitMs = RemainingTesterTimeoutMs(
+                mP3TesterRequestTimeOut.IsRunning,
+                mP3TesterRequestTimeOut.ElapsedMilliseconds,
+                P3_DEFAULT_TESTER_RESPONSE_MAX_TIME);
+            if (waitMs <= 0)
+            {
+                return;
+            }
+
+            WaitOutTesterTimeout(waitMs);
+            mP3TesterRequestTimeOut.Reset();
+        }
 
         private bool WakeForFirstWakeFlash()
         {
@@ -1021,11 +1236,13 @@ namespace Communication
             byte target = DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS;
 
             DisplayStatusMessage("First wake flash: fast init to 0x11.", StatusMessageType.USER);
+            WaitForPreviousTesterTimeout();
             ClearMessageBuffers();
             mP1ECUResponseInterByteTimeOut.Reset();
             mP2ECUResponseTimeOut.Reset();
             mP3TesterRequestTimeOut.Reset();
             mFirstWakeFlashFastStartMessage = null;
+            mFirstWakeFlashStartSent = false;
             mNumSendAttemptsForCurrentMessage = 0;
             Thread.Sleep(1000);
 
@@ -1057,6 +1274,7 @@ namespace Communication
                                 if (TransmitMessage(startBytes, false, 1))
                                 {
                                     mFirstWakeFlashFastStartMessage = start;
+                                    mFirstWakeFlashStartSent = true;
                                     mConnectAddress = target;
                                     sent = true;
                                 }
@@ -1087,6 +1305,7 @@ namespace Communication
         private bool WakeForFirstWakeFlashSlowInit()
         {
             DisplayStatusMessage("First wake flash: slow init to 0x11.", StatusMessageType.USER);
+            WaitForPreviousTesterTimeout();
             ClearMessageBuffers();
             mP1ECUResponseInterByteTimeOut.Reset();
             mP2ECUResponseTimeOut.Reset();
@@ -1121,6 +1340,110 @@ namespace Communication
 
             DisplayStatusMessage("FAILURE: slow init at 0x11 did not return KWP2000 key bytes. The speed byte was not sent.", StatusMessageType.USER);
             return false;
+        }
+
+        // A silent mode is not a failure. A parsed list, including an empty one, is.
+        private bool ReadObdMode(byte mode, List<ushort> codes)
+        {
+            if (!SendObdMode(ObdStoredDtc.ModeRequest(mode), out List<ushort> found, 300) || (found == null))
+            {
+                return false;
+            }
+
+            foreach (ushort code in found)
+            {
+                if (!codes.Contains(code))
+                {
+                    codes.Add(code);
+                }
+            }
+
+            return true;
+        }
+
+        private bool SendObdMode(byte[] frame, out List<ushort> dtcs, uint firstByteTimeoutMs)
+        {
+            dtcs = null;
+            uint written = 0;
+            bool sent = mCommunicationDevice.Write(frame, frame.Length, ref written, 4) && (written == (uint)frame.Length);
+            if (!sent)
+            {
+                return false;
+            }
+
+            byte[] reply = ReadObdFrame(mConsumeTransmitEcho ? DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS : firstByteTimeoutMs);
+            if (mConsumeTransmitEcho)
+            {
+                reply = StripLeading(reply, frame);
+                byte[] more = ReadObdFrame(firstByteTimeoutMs);
+                if (more.Length > 0)
+                {
+                    var joined = new byte[reply.Length + more.Length];
+                    Buffer.BlockCopy(reply, 0, joined, 0, reply.Length);
+                    Buffer.BlockCopy(more, 0, joined, reply.Length, more.Length);
+                    reply = joined;
+                }
+            }
+
+            return FinishObdReply(reply, out dtcs);
+        }
+
+        private static byte[] StripLeading(byte[] reply, byte[] frame)
+        {
+            if ((reply == null) || (frame == null) || (reply.Length < frame.Length))
+            {
+                return reply ?? new byte[0];
+            }
+
+            for (int i = 0; i < frame.Length; i++)
+            {
+                if (reply[i] != frame[i])
+                {
+                    return reply;
+                }
+            }
+
+            var rest = new byte[reply.Length - frame.Length];
+            Buffer.BlockCopy(reply, frame.Length, rest, 0, rest.Length);
+            return rest;
+        }
+
+        private bool FinishObdReply(byte[] reply, out List<ushort> dtcs)
+        {
+            if (!ObdStoredDtc.TryParse(reply, out dtcs))
+            {
+                if ((reply != null) && (reply.Length > 0))
+                {
+                    DisplayStatusMessage("Address 0x33 reply: " + FormatSlowInitHexDump(reply, (uint)reply.Length) + ".", StatusMessageType.USER);
+                }
+
+                dtcs = null;
+                return false;
+            }
+
+            DisplayStatusMessage("Address 0x33 mode reply: " + dtcs.Count + ".", StatusMessageType.USER);
+            return true;
+        }
+
+        private byte[] ReadObdFrame(uint firstByteTimeoutMs)
+        {
+            var bytes = new List<byte>();
+            uint timeout = firstByteTimeoutMs;
+            while (bytes.Count < 16)
+            {
+                byte[] one = new byte[1];
+                uint read = 0;
+                bool ok = mCommunicationDevice.Read(one, 1, ref read, timeout) && (read == 1);
+                if (!ok)
+                {
+                    break;
+                }
+
+                bytes.Add(one[0]);
+                timeout = 20;
+            }
+
+            return bytes.ToArray();
         }
 
 
@@ -1823,7 +2146,7 @@ namespace Communication
             return false;
         }
 
-        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true)
+        protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true, uint syncReadTimeoutMs = 0)
         {
             uint PRIMARY_SLOW_INIT_BAUD_RATE = listenBaud;
             const uint SECONDARY_SLOW_INIT_BAUD_RATE = 9600;
@@ -1888,8 +2211,13 @@ namespace Communication
                             + " preceding byte(s) before sync.", StatusMessageType.LOG);
                         LogSlowInitRxQueue("before sync read");
 
-                        // Some ECUs (e.g. EDC15) send sync byte later than W1Max (e.g. 405ms vs 300ms)
-                        uint syncReadTimeoutMs = (uint)SlowInitConnectionTiming.W1Max;
+                        // Some ECUs (e.g. EDC15) send sync byte later than W1Max (e.g. 405ms vs 300ms).
+                        // Address 0x33 is timed from the start of the stop bit, so its caller passes a longer window.
+                        if (syncReadTimeoutMs == 0)
+                        {
+                            syncReadTimeoutMs = (uint)SlowInitConnectionTiming.W1Max;
+                        }
+
                         success &= mCommunicationDevice.SetTimeouts(syncReadTimeoutMs, FTDIDeviceWriteTimeOutMs);
 
                         // Discard dumb-echo / break-transition bytes before waiting for ECU 0x55
@@ -3664,16 +3992,8 @@ connectEndTime = connectStartTime + connectTime + 3;
                     {
                         mNumConnectionAttemptsRemaining--;
 
-                        //if a connection is open, a fast init will not cause the connection to reset according to spec.
-                        //you have to wait for the connection to time out for it to close according to the spec.
-                        long testerTimeOut = P3_DEFAULT_TESTER_RESPONSE_MAX_TIME;
-
-                        if (mP3TesterRequestTimeOut.IsRunning && (mP3TesterRequestTimeOut.ElapsedMilliseconds < testerTimeOut))
-                        {
-                            DisplayStatusMessage("Waiting for the previous tester response timeout to expire.", StatusMessageType.USER);
-                            Thread.Sleep((int)(testerTimeOut - mP3TesterRequestTimeOut.ElapsedMilliseconds));
-                            mP3TesterRequestTimeOut.Reset();
-                        }
+                        // A fast init does not reset an open session. Wait out the tester timeout first.
+                        WaitForPreviousTesterTimeout();
 
                         //when we set the connection status to pending it resets all of the connection state and timers
                         ConnectionStatus = ConnectionStatusType.ConnectionPending;
@@ -4001,8 +4321,10 @@ connectEndTime = connectStartTime + connectTime + 3;
                                 // A miss while attempts remain is the connect scan moving to the next address.
                                 // The first-wake 0x11 wake is the only start-communication miss after connect.
                                 string address = finishedMessage.mDestination.ToString("X2");
-                                if (mFirstWakeFlashFastStartMessage != null)
+                                if (mFirstWakeFlashStartSent || (mFirstWakeFlashFastStartMessage != null))
                                 {
+                                    mFirstWakeFlashStartSent = false;
+                                    mFirstWakeFlashFastStartMessage = null;
                                     DisplayStatusMessage("No reply to first-wake start communication at 0x" + address + ". The speed byte was not sent.", StatusMessageType.USER);
                                 }
                                 else if (mNumConnectionAttemptsRemaining > 0)
@@ -4016,6 +4338,10 @@ connectEndTime = connectStartTime + connectTime + 3;
 
                                 //we didn't receive a response to the start communication message, after sending with no retries
                                 ConnectionStatus = ConnectionStatusType.Disconnected;
+                            }
+                            else
+                            {
+                                mFirstWakeFlashStartSent = false;
                             }
 
                             break;

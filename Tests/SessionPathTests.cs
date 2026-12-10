@@ -239,6 +239,15 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void Remaining_tester_timeout_waits_out_an_open_session()
+        {
+            Assert.Equal(4000, KWP2000Interface.RemainingTesterTimeoutMs(true, 1000, 5000));
+            Assert.Equal(0, KWP2000Interface.RemainingTesterTimeoutMs(true, 5000, 5000));
+            Assert.Equal(0, KWP2000Interface.RemainingTesterTimeoutMs(true, 6000, 5000));
+            Assert.Equal(0, KWP2000Interface.RemainingTesterTimeoutMs(false, 1000, 5000));
+        }
+
+        [Fact]
         public void Otp_full_write_refuses_read_and_diff()
         {
             Assert.Equal("kwp read full does not read this session.", KwpFullWrite.OtpFullWriteRefusal(true, false));

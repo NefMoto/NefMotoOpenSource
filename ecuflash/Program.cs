@@ -33,6 +33,7 @@ namespace Ecuflash
         const uint DefaultBootmodeBaud = 57600;
         const int OperationWaitMinutes = 60;
         const int PercentColumns = 4;
+        static int LineColumns = PercentColumns;
 
         static readonly object LogLock = new object();
         static bool PercentOnLine;
@@ -105,6 +106,11 @@ namespace Ecuflash
                 return RunInfo(request);
             }
 
+            if (request.DtcObd)
+            {
+                return RunObdDtc(request);
+            }
+
             if (request.DtcRead || request.DtcClear)
             {
                 return RunDtc(request);
@@ -138,7 +144,7 @@ namespace Ecuflash
             }
 
             MemoryLayout? layout = null;
-            if (request.Kwp && !request.Cal && !KwpReadWithoutLayout(request))
+            if (request.Kwp && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
             {
                 if (!TryLoadKwpLayout(request, image, out layout))
                 {
@@ -280,9 +286,31 @@ namespace Ecuflash
             opened = true;
 
             int connectSeconds = request.Slow ? 120 : 60;
-            if (WaitHandle.WaitAny(new WaitHandle[] { connected, terminated }, TimeSpan.FromSeconds(connectSeconds)) != 0)
+            var until = DateTime.UtcNow.AddSeconds(connectSeconds);
+            bool up = false;
+            while (DateTime.UtcNow < until)
+            {
+                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    up = true;
+                    break;
+                }
+
+                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                {
+                    break;
+                }
+            }
+
+            if (!up)
             {
                 Error(initName + " init was not answered.");
+                if (!request.Slow && (request.DtcRead || request.DtcClear))
+                {
+                    Error("Pass --slow.");
+                }
+
                 ReleaseKwp(kwp, terminated);
                 return 1;
             }
@@ -465,6 +493,38 @@ namespace Ecuflash
                 }
 
                 uint[] baudRates = SessionBaudRates(request.Baud);
+                var probe = new StandardSessionProbeOperation(kwp);
+                bool probed = WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                if (!probed)
+                {
+                    Error(request.DtcClear ? "Clearing ECU diagnostic information failed." : "Reading all ECU DTCs failed.");
+                    return 1;
+                }
+
+                if (kwp.IsFirstWakeKWP2000())
+                {
+                    if (request.DtcClear)
+                    {
+                        var openClear = new OpenSessionDtcOperation(kwp, true);
+                        bool openCleared = WaitForOperation(openClear, "Clearing ECU diagnostic information.", () => ReleaseKwp(kwp, terminated));
+                        EmitOutcome(openCleared,
+                            openCleared
+                                ? "Clearing ECU diagnostic information succeeded."
+                                : "Clearing ECU diagnostic information failed.");
+                        return openCleared ? 0 : 1;
+                    }
+
+                    var openRead = new OpenSessionDtcOperation(kwp, false);
+                    bool openReadOk = WaitForOperation(openRead, "Reading ECU DTCs.", () => ReleaseKwp(kwp, terminated));
+                    if (openReadOk)
+                    {
+                        return FinishDtcRead(openRead.DTCsRead, openRead.ExpectedNumDTCs, request.OutputPath);
+                    }
+
+                    Error("Reading ECU DTCs failed.");
+                    return 1;
+                }
+
                 if (request.DtcClear)
                 {
                     var clear = new ClearDiagnosticInformationOperation(kwp, baudRates);
@@ -486,6 +546,39 @@ namespace Ecuflash
 
                 return FinishDtcRead(read.DTCsRead, read.ExpectedNumDTCs, request.OutputPath);
             }));
+        }
+
+        static int RunObdDtc(Request request)
+        {
+            DeviceInfo? device = ClaimDevice(request, out int status);
+            if (device == null)
+            {
+                return status;
+            }
+
+            Log(1, "Opening " + OpenLabel(device) + ". Address 0x33.");
+            var kwp = new KWP2000Interface(LogStatus);
+            HookPrompts(kwp);
+            kwp.SelectedDeviceInfo = device;
+            if (!kwp.ReadObdStoredDtcs(out IReadOnlyList<ushort> codes))
+            {
+                Error("Reading ECU DTCs failed.");
+                return 1;
+            }
+
+            if (codes == null)
+            {
+                Error("Reading ECU DTCs failed.");
+                return 1;
+            }
+
+            var dtcs = new List<KWP2000DTCInfo>();
+            foreach (ushort code in codes)
+            {
+                dtcs.Add(new KWP2000DTCInfo { DTC = code, Status = 0 });
+            }
+
+            return FinishDtcRead(dtcs, dtcs.Count, request.OutputPath);
         }
 
         static int FinishHeldDtcs(KWP2000Interface kwp, bool clear, string? outputPath)
@@ -941,12 +1034,19 @@ namespace Ecuflash
         {
             return WithKwp(request, device, (kwp, terminated) =>
             {
-                if (request.Cal)
+                if (request.Cal || request.HeldEeprom)
                 {
                     if (!kwp.IsHeldKWP1281Session)
                     {
-                        Error("kwp read cal and kwp write cal need the held session. Pass --slow.");
+                        Error(request.HeldEeprom
+                            ? "kwp read eeprom needs the held session. Pass --slow."
+                            : "kwp read cal and kwp write cal need the held session. Pass --slow.");
                         return 1;
+                    }
+
+                    if (request.HeldEeprom)
+                    {
+                        return FinishEepromRead(kwp, terminated, request);
                     }
 
                     if (request.Read)
@@ -1051,6 +1151,26 @@ namespace Ecuflash
                 new MemoryImage(operation.Calibration, 0),
                 outputPath,
                 "Calibration read succeeded. 49152 bytes, 0x0000-0xBFFF. Not a full flash image.");
+        }
+
+        static int FinishEepromRead(KWP2000Interface kwp, ManualResetEvent terminated, Request request)
+        {
+            var operation = new KWP1281CalibrationReadOperation(kwp, true);
+            bool success = WaitForOperation(
+                operation,
+                "Reading the 24C02, 256 bytes. This does not write the chip.",
+                () => ReleaseKwp(kwp, terminated));
+            if (!success || (operation.Eeprom == null) || (operation.Eeprom.Length != KWP1281CalibrationRead.EepromSize))
+            {
+                Error("24C02 read failed.");
+                return 1;
+            }
+
+            Progress(KWP1281CalibrationRead.Describe(operation.Eeprom));
+            return SaveRead(
+                new MemoryImage(operation.Eeprom, 0),
+                request.OutputPath!,
+                "24C02 read succeeded. 256 bytes.");
         }
 
         static int FinishCalibrationWrite(KWP2000Interface kwp, ManualResetEvent terminated, byte[]? image, Request request)
@@ -1480,6 +1600,13 @@ namespace Ecuflash
                 lines.Add("This reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
                 lines.Add("Pin 43 is off +12 V.");
             }
+            else if (request.HeldEeprom)
+            {
+                lines.Add("If you are ready to read, confirm the following things:");
+                lines.Add("1) The engine is not running.");
+                lines.Add("This reads the 24C02, 256 bytes. It does not write the chip.");
+                lines.Add("Pin 43 is off +12 V.");
+            }
             else if (request.Cal)
             {
                 lines.Add("This writes 0x0000-0xBFFF (49152 bytes) and erases that range.");
@@ -1531,7 +1658,7 @@ namespace Ecuflash
                 lines.Add("Note: Some non-standard flash memory chips may prevent writing the flash memory.");
             }
 
-            if (request.Kwp && !request.Cal)
+            if (request.Kwp && !request.Cal && !request.HeldEeprom)
             {
                 lines.Add(KWP2000SettingsDefaults.Me75Pin121Hint);
             }
@@ -1987,6 +2114,18 @@ namespace Ecuflash
                     continue;
                 }
 
+                if (arg == "--fast")
+                {
+                    if (request.Fast)
+                    {
+                        error = "--fast was given twice.";
+                        return false;
+                    }
+
+                    request.Fast = true;
+                    continue;
+                }
+
                 if (arg == "--no-verify")
                 {
                     if (request.NoVerify)
@@ -2187,7 +2326,7 @@ namespace Ecuflash
                 || mode.Equals("off", StringComparison.OrdinalIgnoreCase)
                 || mode.Equals("clear", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Pass kwp dtc read, kwp dtc clear, bootmode immo off, or bootmode lockout clear.";
+                error = "Pass kwp dtc read, kwp dtc obd, kwp dtc clear, bootmode immo off, or bootmode lockout clear.";
                 return false;
             }
 
@@ -2199,9 +2338,21 @@ namespace Ecuflash
             {
                 request.Cal = true;
             }
+            else if (mode.Equals("eeprom", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!request.Kwp || !request.Read)
+                {
+                    error = request.Kwp
+                        ? "Pass kwp read eeprom FILE."
+                        : "Pass bootmode eeprom read FILE.";
+                    return false;
+                }
+
+                request.HeldEeprom = true;
+            }
             else if (!mode.Equals("full", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Mode must be full, diff, or cal.";
+                error = "Mode must be full, diff, cal, or eeprom.";
                 return false;
             }
 
@@ -2231,8 +2382,8 @@ namespace Ecuflash
                     request.OutputPath = files[1];
                 }
                 else if (!TakeOneFile(files,
-                    request.Cal ? "A cal read needs FILE." : "A read needs FILE.",
-                    request.Cal ? "A cal read takes one FILE." : "A full read takes one FILE.",
+                    request.HeldEeprom ? "kwp read eeprom needs FILE." : request.Cal ? "A cal read needs FILE." : "A read needs FILE.",
+                    request.HeldEeprom ? "kwp read eeprom takes one FILE." : request.Cal ? "A cal read takes one FILE." : "A full read takes one FILE.",
                     out request.OutputPath, out error))
                 {
                     return false;
@@ -2299,10 +2450,17 @@ namespace Ecuflash
             }
 
             bool read = positionals[2].Equals("read", StringComparison.OrdinalIgnoreCase);
+            bool obd = positionals[2].Equals("obd", StringComparison.OrdinalIgnoreCase);
             bool clear = positionals[2].Equals("clear", StringComparison.OrdinalIgnoreCase);
-            if (!read && !clear)
+            if (!read && !obd && !clear)
             {
-                error = "DTC command must be read or clear.";
+                error = "DTC command must be read, obd, or clear.";
+                return false;
+            }
+
+            if (obd && request.Fast)
+            {
+                error = "kwp dtc obd does not take --fast.";
                 return false;
             }
 
@@ -2321,13 +2479,14 @@ namespace Ecuflash
                     return false;
                 }
             }
-            else if (!TakeOptionalOutput(files, request, "dtc read", out error))
+            else if (!TakeOptionalOutput(files, request, obd ? "dtc obd" : "dtc read", out error))
             {
                 return false;
             }
 
             request.Kwp = true;
             request.DtcRead = read;
+            request.DtcObd = obd;
             request.DtcClear = clear;
             error = null;
             return true;
@@ -2562,22 +2721,19 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash [-v...] [-d|--debug] <command>...");
             writer.WriteLine("       ecuflash usb");
             writer.WriteLine("       ecuflash layouts");
-            writer.WriteLine("       ecuflash --layout");
-            writer.WriteLine("       ecuflash kwp <info|dtc read> [FILE]");
-            writer.WriteLine("       ecuflash kwp dtc read [FILE]");
+            writer.WriteLine("       ecuflash <kwp|bootmode> info [FILE]");
+            writer.WriteLine("       ecuflash kwp dtc <read|obd> [FILE]");
             writer.WriteLine("       ecuflash kwp dtc clear");
-            writer.WriteLine("       ecuflash bootmode info [FILE]");
             writer.WriteLine("       ecuflash bootmode <immo off|lockout clear> [--95040|--95P08|--95080|--95160] [FILE]");
             writer.WriteLine("       ecuflash bootmode eeprom <read|write> [--95040|--95P08|--95080|--95160] FILE");
             writer.WriteLine("       ecuflash bootmode verify FILE");
             writer.WriteLine("       ecuflash bootmode reset");
             writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
-            writer.WriteLine("       ecuflash kwp read cal FILE");
-            writer.WriteLine("       ecuflash <kwp|bootmode> read diff BASE OUT");
-            writer.WriteLine("       ecuflash kwp write <full|diff> FILE");
-            writer.WriteLine("       ecuflash kwp write cal FILE");
+            writer.WriteLine("       ecuflash kwp read <cal|eeprom> FILE");
             writer.WriteLine("       ecuflash bootmode read full FILE");
-            writer.WriteLine("       ecuflash bootmode write <full|diff> FILE");
+            writer.WriteLine("       ecuflash <kwp|bootmode> read diff BASE OUT");
+            writer.WriteLine("       ecuflash <kwp|bootmode> write <full|diff> FILE");
+            writer.WriteLine("       ecuflash kwp write cal FILE");
         }
 
         static void Help(TextWriter writer)
@@ -2591,9 +2747,10 @@ namespace Ecuflash
             writer.WriteLine("Commands:");
             Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
-            Command(writer, "kwp info", "Read ECU identification. A 7F 10 12 OTP connect prints the 1A 9C flash status and stops. An optional FILE writes the same lines.");
-            Command(writer, "kwp dtc read", "Read diagnostic trouble codes. An optional FILE writes the same lines.");
-            Command(writer, "kwp dtc clear", "Clear diagnostic information.");
+            Command(writer, "kwp info", "Read the ECU identification. An optional FILE writes the same lines.");
+            Command(writer, "kwp dtc read", "Read the diagnostic trouble codes in the 0x01 session. An optional FILE writes the same lines.");
+            Command(writer, "kwp dtc obd", "Read stored and pending codes at address 0x33. The session stays at 10400. An optional FILE writes the same lines.");
+            Command(writer, "kwp dtc clear", "Clear diagnostic information in the 0x01 session.");
             Command(writer, "bootmode info", "Read device, bus, and flash layout. An optional FILE writes the same lines.");
             Command(writer, "bootmode immo off", "Read the EEPROM, set immo off, save a backup, and write it back.");
             Command(writer, "bootmode lockout clear", "Read the EEPROM, clear lockout, save a backup, and write it back.");
@@ -2603,8 +2760,9 @@ namespace Ecuflash
             Command(writer, "bootmode reset", "Software reset, then close the port. The boot pin chooses what starts.");
             Command(writer, "kwp read full", "Read the layout to FILE. A held session uses kwp read cal.");
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
+            Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
-            Command(writer, "kwp write full", "Write every sector from FILE.");
+            Command(writer, "kwp write full", "Write FILE. A 7F 10 12 connect uses the OTP writer. An accepted 10 81 stays the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
             Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
@@ -2631,6 +2789,7 @@ namespace Ecuflash
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());
             writer.WriteLine("kwp read cal reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
+            writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip.");
             writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
             writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
             writer.WriteLine("Other KWP commands default to 124800, the highest listed rate that does not exceed --baud.");
@@ -2682,6 +2841,12 @@ namespace Ecuflash
                 return;
             }
 
+            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out _))
+            {
+                WriteIdleCountdown(message, secondsLeft == 0);
+                return;
+            }
+
             int need;
             switch (messageType)
             {
@@ -2722,12 +2887,13 @@ namespace Ecuflash
                 if (PercentOnLine)
                 {
                     Console.Error.Write('\r');
-                    if (message.Length < PercentColumns)
+                    if (message.Length < LineColumns)
                     {
-                        message = message.PadRight(PercentColumns);
+                        message = message.PadRight(LineColumns);
                     }
 
                     PercentOnLine = false;
+                    LineColumns = PercentColumns;
                 }
 
                 Console.Error.WriteLine(message);
@@ -2736,13 +2902,35 @@ namespace Ecuflash
 
         static void WritePercent(float percentComplete)
         {
-            string text = (Math.Floor(percentComplete).ToString("f0") + "%").PadRight(PercentColumns);
+            string text = Math.Floor(percentComplete).ToString("f0") + "%";
             lock (LogLock)
             {
+                LineColumns = Math.Max(LineColumns, Math.Max(PercentColumns, text.Length));
                 Console.Error.Write('\r');
-                Console.Error.Write(text);
+                Console.Error.Write(text.PadRight(LineColumns));
                 Console.Error.Flush();
                 PercentOnLine = true;
+            }
+        }
+
+        static void WriteIdleCountdown(string message, bool done)
+        {
+            lock (LogLock)
+            {
+                LineColumns = Math.Max(LineColumns, message.Length);
+                Console.Error.Write('\r');
+                Console.Error.Write(message.PadRight(LineColumns));
+                if (done)
+                {
+                    Console.Error.WriteLine();
+                    PercentOnLine = false;
+                    LineColumns = PercentColumns;
+                }
+                else
+                {
+                    Console.Error.Flush();
+                    PercentOnLine = true;
+                }
             }
         }
 
@@ -2783,6 +2971,7 @@ namespace Ecuflash
             public bool Verify;
             public bool Diff;
             public bool Cal;
+            public bool HeldEeprom;
             public string? LayoutName;
             public string? InputPath;
             public string? OutputPath;
@@ -2793,7 +2982,9 @@ namespace Ecuflash
             public bool NoVerify;
             public bool Force;
             public bool DtcRead;
+            public bool DtcObd;
             public bool DtcClear;
+            public bool Fast;
             public bool ImmoOff;
             public bool LockoutClear;
             public bool EepromRead;

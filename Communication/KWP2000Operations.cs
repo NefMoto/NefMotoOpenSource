@@ -4126,6 +4126,46 @@ namespace Communication
         }
     };
 
+    // The DTC service in the session that is already open. No second 10 81, no stop-session, no timing request.
+    public sealed class OpenSessionDtcOperation : KWP2000SequencialOperation
+    {
+        public OpenSessionDtcOperation(KWP2000Interface commInterface, bool clear)
+            : base(commInterface)
+        {
+            if (clear)
+            {
+                mActionArray = new KWP2000Action[] { new ClearDiagnosticInformationAction(commInterface, 0x0000) };
+            }
+            else
+            {
+                mRead = new ReadDiagnosticTroubleCodesByStatusAction(commInterface, 0x00, 0x0000);
+                mActionArray = new KWP2000Action[] { mRead };
+            }
+        }
+
+        public IEnumerable<KWP2000DTCInfo> DTCsRead
+        {
+            get { return (mRead == null) ? Enumerable.Empty<KWP2000DTCInfo>() : mRead.DTCsRead; }
+        }
+
+        public int ExpectedNumDTCs
+        {
+            get { return (mRead == null) ? 0 : mRead.ExpectedNumDTCs; }
+        }
+
+        public bool ServiceNotSupported
+        {
+            get
+            {
+                return (mRead != null)
+                    && mRead.CompletedWithoutCommunicationError
+                    && (mRead.NegativeResponseCode == (byte)KWP2000ResponseCode.ServiceNotSupported);
+            }
+        }
+
+        private readonly ReadDiagnosticTroubleCodesByStatusAction mRead;
+    }
+
     public class ReadDiagnosticTroubleCodesOperation : KWP2000SequencialOperation
     {
         public ReadDiagnosticTroubleCodesOperation(KWP2000Interface commInterface, IEnumerable<uint> baudRates)

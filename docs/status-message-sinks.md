@@ -7,7 +7,7 @@ Local developer note for `StatusMessageType` and where each value goes.
 | Type | Meaning |
 | --- | --- |
 | `ERROR` | Failures that must surface |
-| `PROGRESS` | Long-op start, percent, outcome. A checksum-match skip on a diff read or diff write is `PROGRESS`, so the default CLI shows it. |
+| `PROGRESS` | Long-op start, percent, outcome. A checksum-match skip on a diff read or diff write is `PROGRESS`, so the default CLI shows it. A tester-timeout idle is `Waiting N s of M.` on one stderr line. The GUI status bar fills with that same message. |
 | `USER` | Status-pane narrative |
 | `LOG` | Diagnostic detail for the log file |
 | `DEV` / `DEV_USER` | Debug-build detail |
