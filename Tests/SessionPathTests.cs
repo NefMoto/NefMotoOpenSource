@@ -18,7 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 Contact by Email: nyet@nyet.org
 */
 
+using System.Collections.Generic;
 using Communication;
+using Shared;
 using Xunit;
 
 namespace NefMotoOpenSource.Tests
@@ -215,6 +217,48 @@ namespace NefMotoOpenSource.Tests
             public bool OnUpload(ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result result)
             {
                 return FallBackToProgrammingSessionForUpload(result);
+            }
+        }
+
+        [Fact]
+        public void Refused_standard_session_selects_the_otp_writer()
+        {
+            var kwp = new WakeFixture();
+            kwp.Arm((byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
+            Operation operation = KwpFullWrite.Create(kwp, new byte[256], 0, new uint[] { 10400 }, Layout256(), false, true, null);
+            Assert.IsType<FirstWakeFlashOperation>(operation);
+        }
+
+        [Fact]
+        public void Accepted_standard_session_selects_the_me7_writer()
+        {
+            var kwp = new WakeFixture();
+            kwp.Arm(0);
+            Operation operation = KwpFullWrite.Create(kwp, new byte[256], 0, new uint[] { 10400 }, Layout256(), false, true, null);
+            Assert.IsType<WriteExternalFlashOperation>(operation);
+        }
+
+        [Fact]
+        public void Otp_full_write_refuses_read_and_diff()
+        {
+            Assert.Equal("kwp read full does not read this session.", KwpFullWrite.OtpFullWriteRefusal(true, false));
+            Assert.Equal("This session writes the whole file. --diff is not used.", KwpFullWrite.OtpFullWriteRefusal(false, true));
+            Assert.Null(KwpFullWrite.OtpFullWriteRefusal(false, false));
+        }
+
+        static MemoryLayout Layout256()
+        {
+            return new MemoryLayout(0x800000, 256, new List<uint> { 256 });
+        }
+
+        sealed class WakeFixture : KWP2000Interface
+        {
+            public WakeFixture() : base((_, _) => { }) {}
+
+            public void Arm(byte? code)
+            {
+                SetCommunicationPhysicalAddressAndKeyBytes(0x01, 0x6F, 0x0F);
+                NoteStandardSession(code);
             }
         }
     }

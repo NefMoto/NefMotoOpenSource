@@ -973,10 +973,37 @@ namespace Ecuflash
                     return listed == 0 ? 2 : listed;
                 }
 
+                Operation probe = KwpFullWrite.ProbeIfNeeded(kwp);
+                if (probe != null)
+                {
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
+                    {
+                        return 1;
+                    }
+                }
+
+                if (kwp.IsFirstWakeKWP2000())
+                {
+                    string refusal = KwpFullWrite.OtpFullWriteRefusal(request.Read, request.Diff);
+                    if (refusal != null)
+                    {
+                        Error(refusal);
+                        return 1;
+                    }
+
+                    if (!ConfirmOtpWrite(request, image!))
+                    {
+                        Error("Cancelled. Nothing was erased.");
+                        return 1;
+                    }
+                }
+
                 uint[] baudRates = SessionBaudRates(request.Baud);
+                uint selectedBaud = request.HasBaud ? request.Baud : 0;
                 Operation operation = request.Read
                     ? CreateKwpRead(kwp, baudRates, layout, image, request)
-                    : CreateKwpWrite(kwp, baudRates, layout, image!, request);
+                    : KwpFullWrite.Create(kwp, image!, selectedBaud, baudRates, layout, request.Diff, !request.NoVerify, null);
                 string status = request.Read ? "Reading ECU flash memory." : "Writing ECU flash memory.";
                 bool success = WaitForOperation(operation, status, () => ReleaseKwp(kwp, terminated));
                 if (request.Read)
@@ -984,7 +1011,7 @@ namespace Ecuflash
                     return FinishKwpRead(operation, success, layout, request.OutputPath!);
                 }
 
-                EmitOutcome(success, KwpWriteResult((WriteExternalFlashOperation)operation, success));
+                EmitOutcome(success, KwpWriteResult(operation, success));
                 return success ? 0 : 1;
             });
         }
@@ -1007,18 +1034,6 @@ namespace Ecuflash
             settings.ChecksumSectorCount = checksumCount;
 
             return new ReadExternalFlashOperation(kwp, baudRates, settings, sectors);
-        }
-
-        static Operation CreateKwpWrite(KWP2000Interface kwp, uint[] baudRates, MemoryLayout layout, byte[] image, Request request)
-        {
-            var sectors = new List<MemoryImage>(MemoryUtils.SplitMemoryImageIntoSectors(image, layout));
-            var settings = new WriteExternalFlashOperation.WriteExternalFlashSettings();
-            settings.CheckIfWriteRequired = request.Diff;
-            settings.OnlyWriteNonMatchingSectors = request.Diff;
-            settings.VerifyWrittenData = !request.NoVerify;
-            settings.EraseEntireFlashAtOnce = false;
-            settings.FlashMemoryLayout = layout;
-            return new WriteExternalFlashOperation(kwp, baudRates, settings, sectors);
         }
 
         static int FinishCalibrationRead(KWP2000Interface kwp, ManualResetEvent terminated, string outputPath)
@@ -1238,7 +1253,39 @@ namespace Ecuflash
             return false;
         }
 
-        static string KwpWriteResult(WriteExternalFlashOperation write, bool success)
+        static bool ConfirmOtpWrite(Request request, byte[] image)
+        {
+            uint baud = FirstWakeFlashCodec.ProgrammingBaud(request.HasBaud ? request.Baud : 0);
+            uint last = (uint)image.Length - 1;
+            Prompt("This erases 0 through 0x" + last.ToString("X") + " and writes " + image.Length + " bytes.");
+            Prompt("The session is " + baud + ".");
+            Prompt("Pin 43 is at +12 V.");
+            if (request.Force)
+            {
+                Prompt("Continuing because --force was passed.");
+                return true;
+            }
+
+            return ReadChoice(UserPromptType.OK_CANCEL) == UserPromptResult.OK;
+        }
+
+        static string KwpWriteResult(Operation operation, bool success)
+        {
+            var firstWake = operation as FirstWakeFlashOperation;
+            if (firstWake != null)
+            {
+                if (!string.IsNullOrEmpty(firstWake.ResultText))
+                {
+                    return firstWake.ResultText;
+                }
+
+                return success ? "Writing ECU flash memory succeeded." : "Writing ECU flash memory failed.";
+            }
+
+            return Me7WriteResult((WriteExternalFlashOperation)operation, success);
+        }
+
+        static string Me7WriteResult(WriteExternalFlashOperation write, bool success)
         {
             if (success)
             {

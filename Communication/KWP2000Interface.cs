@@ -938,6 +938,12 @@ namespace Communication
         internal void NoteStandardSession(byte? sessionCode)
         {
             mStandardSessionCode = sessionCode;
+            mStandardSessionProbed = true;
+        }
+
+        internal void NoteStandardSessionProbed()
+        {
+            mStandardSessionProbed = true;
         }
 
         public bool StandardSessionNoted
@@ -945,7 +951,13 @@ namespace Communication
             get { return mStandardSessionCode.HasValue; }
         }
 
+        public bool StandardSessionProbed
+        {
+            get { return mStandardSessionProbed; }
+        }
+
         private byte? mStandardSessionCode;
+        private bool mStandardSessionProbed;
 
 
         // The transfer wakes at 0x11, then 0x81, before any transfer request.
@@ -1290,6 +1302,7 @@ namespace Communication
                         shouldReset = true;
                         Kwp1281ConnectInfo = null;
                         mStandardSessionCode = null;
+                        mStandardSessionProbed = false;
                     }
                     else if (_ConnectionStatus == ConnectionStatusType.Connected)
                     {

@@ -2009,25 +2009,7 @@ namespace ECUFlasher
         private void OnWriteExternalFlashStarted_KWP2000(byte[] flashMemoryImage, MemoryLayout flashMemoryLayout, Operation.CompletedOperationDelegate onOperationComplete, bool diffWrite, bool verify)
         {
             var kwp = KwpViewModel();
-
-            if (IsFirstWakeKWP2000())
-            {
-                var firstWakeWrite = new FirstWakeFlashOperation(kwp.KWP2000CommInterface, flashMemoryImage, kwp.DesiredBaudRate);
-                StartFlashOperation(firstWakeWrite, onOperationComplete, "Writing ECU flash memory.");
-                return;
-            }
-
-            var settings = new WriteExternalFlashOperation.WriteExternalFlashSettings();
-            settings.CheckIfWriteRequired = diffWrite;
-            settings.OnlyWriteNonMatchingSectors = diffWrite;
-            settings.VerifyWrittenData = verify;
-            settings.EraseEntireFlashAtOnce = false;
-            settings.FlashMemoryLayout = flashMemoryLayout;
-            settings.SecuritySettings = GetSecuritySettings(kwp);
-
-            var sectorImages = MemoryUtils.SplitMemoryImageIntoSectors(flashMemoryImage, flashMemoryLayout);
-
-            var operation = new WriteExternalFlashOperation(kwp.KWP2000CommInterface, kwp.DesiredBaudRates, settings, sectorImages);
+            var operation = KwpFullWrite.Create(kwp.KWP2000CommInterface, flashMemoryImage, kwp.DesiredBaudRate, kwp.DesiredBaudRates, flashMemoryLayout, diffWrite, verify, GetSecuritySettings(kwp));
             StartFlashOperation(operation, onOperationComplete, "Writing ECU flash memory.");
         }
 

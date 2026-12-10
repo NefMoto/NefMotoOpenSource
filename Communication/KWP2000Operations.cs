@@ -3963,6 +3963,16 @@ namespace Communication
             return true;
         }
 
+        protected override void ResponsesFinishedHandler(KWP2000Interface commInterface, KWP2000Message message, bool sentProperly, bool receivedAnyReplies, bool waitedForAllReplies, uint numRetries)
+        {
+            if (!receivedAnyReplies)
+            {
+                KWP2000CommInterface.NoteStandardSessionProbed();
+            }
+
+            base.ResponsesFinishedHandler(commInterface, message, sentProperly, receivedAnyReplies, waitedForAllReplies, numRetries);
+        }
+
         static byte? SessionCode(KWP2000Message message)
         {
             if (message.mServiceID == (byte)KWP2000ServiceID.StartDiagnosticSessionPositiveResponse)
@@ -4005,6 +4015,48 @@ namespace Communication
         }
 
         private readonly ReadECUIdentificationAction mRead;
+    }
+
+    // The 10 81 reply chooses the writer. The key lives in that operation.
+    public static class KwpFullWrite
+    {
+        public static Operation ProbeIfNeeded(KWP2000Interface kwp)
+        {
+            return kwp.StandardSessionProbed ? null : new StandardSessionProbeOperation(kwp);
+        }
+
+        public static string OtpFullWriteRefusal(bool read, bool diff)
+        {
+            if (read)
+            {
+                return "kwp read full does not read this session.";
+            }
+
+            if (diff)
+            {
+                return "This session writes the whole file. --diff is not used.";
+            }
+
+            return null;
+        }
+
+        public static Operation Create(KWP2000Interface kwp, byte[] image, uint selectedBaud, IEnumerable<uint> me7BaudRates, MemoryLayout layout, bool diff, bool verify, SecurityAccessAction.SecurityAccessSettings security)
+        {
+            if (kwp.IsFirstWakeKWP2000())
+            {
+                return new FirstWakeFlashOperation(kwp, image, selectedBaud);
+            }
+
+            var settings = new WriteExternalFlashOperation.WriteExternalFlashSettings();
+            settings.CheckIfWriteRequired = diff;
+            settings.OnlyWriteNonMatchingSectors = diff;
+            settings.VerifyWrittenData = verify;
+            settings.EraseEntireFlashAtOnce = false;
+            settings.FlashMemoryLayout = layout;
+            settings.SecuritySettings = security ?? new SecurityAccessAction.SecurityAccessSettings();
+            var sectors = new List<MemoryImage>(MemoryUtils.SplitMemoryImageIntoSectors(image, layout));
+            return new WriteExternalFlashOperation(kwp, me7BaudRates, settings, sectors);
+        }
     }
 
     // Part-number ident in the session and baud connect left. A refused option is skipped.
