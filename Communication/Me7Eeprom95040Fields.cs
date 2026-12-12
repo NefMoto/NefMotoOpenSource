@@ -76,8 +76,9 @@ namespace Communication
         [StructLayout(LayoutKind.Explicit, Pack = 1, Size = Me7Eeprom95040Checksum.EepromSize)]
         public struct Image
         {
-            [FieldOffset(0x012)] public byte Immo1;
-            [FieldOffset(0x022)] public byte Immo2;
+            // Status pair. Page 1 byte 2 and page 2 byte 2. Chip 0x002 is page 0.
+            [FieldOffset(0x012)] public byte Immo0;
+            [FieldOffset(0x022)] public byte Immo1;
             // Runtime immobiliser word, not the SKC: the ECU loads it with the immo flag at start-up
             // and writes it back itself. Populated on virgin ECUs too.
             [FieldOffset(0x014)] public ushort ImmoState1;
@@ -119,7 +120,7 @@ namespace Communication
 
         public static Role RoleAt(int offset)
         {
-            if (IsField(offset, nameof(Image.Immo1)) || IsField(offset, nameof(Image.Immo2)))
+            if (IsField(offset, nameof(Image.Immo0)) || IsField(offset, nameof(Image.Immo1)))
             {
                 return Role.ImmoStatus;
             }
@@ -180,17 +181,17 @@ namespace Communication
 
         public static string FormatImmoValue(Image ee)
         {
-            if (ee.Immo1 == ImmoOn && ee.Immo2 == ImmoOn)
+            if (ee.Immo0 == ImmoOn && ee.Immo1 == ImmoOn)
             {
                 return "on";
             }
 
-            if (ee.Immo1 == ImmoOff && ee.Immo2 == ImmoOff)
+            if (ee.Immo0 == ImmoOff && ee.Immo1 == ImmoOff)
             {
                 return "off";
             }
 
-            return ee.Immo1.ToString("X2") + "/" + ee.Immo2.ToString("X2");
+            return ee.Immo0.ToString("X2") + "/" + ee.Immo1.ToString("X2");
         }
 
         public static string FormatSkcValue(byte[] image)

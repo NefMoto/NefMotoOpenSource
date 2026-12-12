@@ -690,6 +690,16 @@ namespace Ecuflash
                 return 1;
             }
 
+            if (!request.LockoutClear)
+            {
+                string advice = Me7Eeprom95040Checksum.ImmoPartAdvice(ImmoPart(request), original);
+                if (advice != null)
+                {
+                    Error(advice + " Chip was not written.");
+                    return 1;
+                }
+            }
+
             byte[] image = (byte[])original.Clone();
             EepromEditResult result = ApplyEepromEdit(request, image);
             if (result != EepromEditResult.Applied)
@@ -764,7 +774,7 @@ namespace Ecuflash
 
             return already
                 ? "Immo is already off. Chip was not written."
-                : "Immo bytes do not match. Chip was not written.";
+                : "Immo status byte is not 0x01. Chip was not written.";
         }
 
         static bool SaveImmoBytes(string path, byte[] data)

@@ -289,6 +289,42 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void ImmoPartAdvice_names_both_16_bit_parts_when_every_page_fails()
+        {
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            Array.Fill(blank, (byte)0xFF);
+
+            Assert.Equal("Try a 95080 or a 95160.", Me7Eeprom95040Checksum.ImmoPartAdvice("95P08", blank));
+            Assert.Equal("Try a 95080 or a 95160.", Me7Eeprom95040Checksum.ImmoPartAdvice("95040", blank));
+            Assert.Equal("Try a 95P08.", Me7Eeprom95040Checksum.ImmoPartAdvice("95080", blank));
+            Assert.Equal("Try a 95P08.", Me7Eeprom95040Checksum.ImmoPartAdvice("95160", blank));
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", BuildImageWithValidChecksums()));
+        }
+
+        [Fact]
+        public void ImmoPartAdvice_names_95160_when_only_page_31_matches_bit_6_clear()
+        {
+            const int page31 = 31;
+            ushort cleared = (ushort)(Me7Eeprom95040Checksum.GetPageDescriptor(page31) & ~0x0040);
+            var image = new byte[Me7Eeprom95P08Immo.EepromSize];
+            BuildImageWithValidChecksums().CopyTo(image, 0);
+            WriteStoredChecksum(image, page31, cleared);
+
+            Assert.Equal("Try a 95160.", Me7Eeprom95040Checksum.ImmoPartAdvice("95080", image));
+            Assert.Equal("Try a 95160.", Me7Eeprom95040Checksum.ImmoPartAdvice("95P08", image));
+            Assert.Equal("Try a 95160.", Me7Eeprom95040Checksum.ImmoPartAdvice("95040", image));
+
+            image[page31 * 16 + 14] ^= 0xFF;
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", image));
+
+            var wide = new byte[Me7Eeprom95P08Immo.LargeEepromSize];
+            BuildImageWithValidChecksums().CopyTo(wide, 0);
+            WriteStoredChecksum(wide, page31, cleared);
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95160", wide));
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", wide));
+        }
+
+        [Fact]
         public void Validate_on_a_long_image_skips_blank_pages_and_clears_page_31_bit_6()
         {
             const int page31 = 31;

@@ -610,17 +610,15 @@ namespace ECUFlasher
             }
 
             bool turnOn = false;
-            string offsetDescription = "";
+            const string offsetDescription = "0x012 and 0x022";
 
             if (Is95040Layout(mDisplayedImage))
             {
                 turnOn = Me7Eeprom95040Immo.IsOff(mDisplayedImage);
-                offsetDescription = "0x012 and 0x022";
             }
             else if (IsLongMap(mDisplayedImage))
             {
                 turnOn = Me7Eeprom95P08Immo.IsOff(mDisplayedImage);
-                offsetDescription = "0x012 and 0x022";
             }
             else
             {
@@ -899,6 +897,14 @@ namespace ECUFlasher
 
         private string EditImmo(byte[] image)
         {
+            string advice = Me7Eeprom95040Checksum.ImmoPartAdvice(
+                SelectedPart == null ? null : SelectedPart.DisplayName,
+                image);
+            if (advice != null)
+            {
+                return advice;
+            }
+
             if (IsLongMap(image))
             {
                 return ImmoEdit(
@@ -920,7 +926,7 @@ namespace ECUFlasher
         {
             if (isOff)
             {
-                return enable() == Me7Eeprom95040Immo.Result.Applied ? null : "Immo bytes do not match";
+                return enable() == Me7Eeprom95040Immo.Result.Applied ? null : "Immo status is not 0x02";
             }
 
             Me7Eeprom95040Immo.Result result = disable();
@@ -929,7 +935,7 @@ namespace ECUFlasher
                 return "Immo is already off";
             }
 
-            return result == Me7Eeprom95040Immo.Result.Applied ? null : "Immo bytes do not match";
+            return result == Me7Eeprom95040Immo.Result.Applied ? null : "Immo status byte is not 0x01";
         }
 
         private static string EditLockout(byte[] image)
