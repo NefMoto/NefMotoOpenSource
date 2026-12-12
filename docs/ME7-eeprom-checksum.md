@@ -25,7 +25,7 @@ The shipped descriptor list is the ME7.1 and ME7.5 map. `TryCopyImageTable` repl
 
 ## ME7.1.1 95160
 
-The chip is 2048 bytes, a 16-bit address, chip select P6.3. A type 0 read lines up at byte 0. Immo Off uses the same map window as a `95P08` and changes `0x012`, `0x022`, and the two page checksum bytes. Bytes outside that window stay.
+The chip is 2048 bytes, a 16-bit address, chip select P6.3. A type 0 read lines up at byte 0. Immo Off uses the same map window as a `95P08` and changes `0x012` and `0x022`. Page 1 and page 2 checksums change when those bytes change. `0x002` stays. Bytes outside that window stay. A `07K906032` image with that part number at `0x142`, whose pair is not `0x01` / `0x02` / `0x04`, writes `0x33` at `0x00C` and `0x01C` instead, and corrects page 1 when `0x01C` changes. See [ME7 EEPROM immobilizer](ME7-eeprom-immo.md).
 
 On a `95160`, a blank page is not a failure, and page 31 uses bit 6 clear.
 
@@ -35,4 +35,4 @@ A type 1 read of a 16-bit chip is not a chip image.
 
 ## Edits
 
-Immo off and on set `0x012` and `0x022`, then `WriteImmoPageChecksums` rewrites pages 1 and 2. Lockout and `P0602` write pages 30 and 31. Yes on an invalid image calls `CorrectChecksums`. `P63SizeAdvice` still uses the shipped result. A 512-byte P6.3 read that fails every shipped page still suggests a 95P08.
+Immo off and on set `0x012` and `0x022`, then `WriteImmoPageChecksums` rewrites page 1 and page 2. Immo Off refuses before any write when every checksummed page fails, or when the only miss is page 31 and that page matches with bit 6 clear, and names the part to try. Page 0 has no checksum bit. Lockout and `P0602` write pages 30 and 31. Yes on an invalid image calls `CorrectChecksums`. `P63SizeAdvice` still uses the shipped result. A 512-byte P6.3 read that fails every shipped page still suggests a 95P08.

@@ -233,6 +233,62 @@ namespace Communication
             return "Try 95P08, 1024 bytes.";
         }
 
+        /// <summary>
+        /// Set when an Immo Off read does not match the named part. Every checked
+        /// page failed means the address form is wrong. The only failure being page
+        /// 31, and that page matching with bit 6 clear, means the part is a 95160.
+        /// Null when the scored pages match the named part.
+        /// </summary>
+        public static string ImmoPartAdvice(string part, byte[] data)
+        {
+            if (part == null || data == null || data.Length < EepromSize)
+            {
+                return null;
+            }
+
+            ValidationResult result = Validate(data);
+            if (result.PagesChecked == 0)
+            {
+                return null;
+            }
+
+            if (result.PagesInvalid == result.PagesChecked)
+            {
+                if (part == "95040" || part == "95P08")
+                {
+                    return "Try a 95080 or a 95160.";
+                }
+
+                if (part == "95080" || part == "95160")
+                {
+                    return "Try a 95P08.";
+                }
+
+                return null;
+            }
+
+            int pageOffset = Page31 * PageSize;
+            if (result.PagesInvalid != 1 || result.PageChecksumKinds[Page31] != PageChecksumKind.Bad)
+            {
+                return null;
+            }
+
+            ushort descriptor = (ushort)(PageDescriptors[Page31] & ~ChecksumBitMask);
+            ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)Page31, descriptor);
+            ushort stored = (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
+            if (stored != expected)
+            {
+                return null;
+            }
+
+            if (part == "95040" || part == "95P08" || part == "95080")
+            {
+                return "Try a 95160.";
+            }
+
+            return null;
+        }
+
         private static string MapChip(string deviceName)
         {
             if (deviceName.StartsWith("95160"))
@@ -343,8 +399,8 @@ namespace Communication
 
         public static void WriteImmoPageChecksums(byte[] image)
         {
+            WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo0)));
             WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo1)));
-            WritePageChecksum(image, Me7Eeprom95040Fields.PageOf(nameof(Me7Eeprom95040Fields.Image.Immo2)));
         }
 
         /// <summary>

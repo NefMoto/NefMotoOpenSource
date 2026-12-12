@@ -23,9 +23,9 @@ namespace Communication
     /// <summary>
     /// Immobilizer status patch for a 95P08 (1024 bytes) or a 95160 (2048 bytes).
     /// A 95P08 uses one address byte with A8 and A9 in the opcode. A 95160 uses
-    /// a 16-bit address. Off sets the mirrored bytes at 0x012 and 0x022
-    /// to 0x02 when they match. On sets that pair back to 0x01 when both are 0x02.
-    /// Pages 1 and 2 use the 95040 checksum. Bytes outside the map window stay.
+    /// a 16-bit address. The usual status edit is the 95040 pair at 0x012 and 0x022.
+    /// Chip 0x002 stays. An image whose part string is at 0x142, and whose pair
+    /// is not that set, uses 0x00C and 0x01C. Bytes outside the map window stay.
     /// </summary>
     public static class Me7Eeprom95P08Immo
     {
@@ -33,22 +33,58 @@ namespace Communication
         public const int LargeEepromSize = 2048;
         public const byte ImmoOn = 0x01;
         public const byte ImmoOff = 0x02;
-        public const int ImmoOffset1 = 0x012;
-        public const int ImmoOffset2 = 0x022;
+        public const int CmStatus0 = 0x00C;
+        public const int CmStatus1 = 0x01C;
+        public const byte CmOff = 0x33;
+
+        private const int PartOffset = 0x142;
+
+        private static readonly byte[] PartMark =
+        {
+            0x30, 0x37, 0x4B, 0x39, 0x30, 0x36, 0x30, 0x33, 0x32
+        };
 
         public static bool IsOff(byte[] image)
         {
-            return Fits(image) && image[ImmoOffset1] == ImmoOff && image[ImmoOffset2] == ImmoOff;
+            return Fits(image) && Me7Eeprom95040Immo.PairIsOff(image);
         }
 
         public static Me7Eeprom95040Immo.Result TryDisable(byte[] image)
         {
-            return TrySet(image, ImmoOff, false);
+            if (!Fits(image))
+            {
+                return Me7Eeprom95040Immo.Result.Refused;
+            }
+
+            if (ClassicPair(image) || !CmImage(image))
+            {
+                return Me7Eeprom95040Immo.Apply(image, false);
+            }
+
+            if (image[CmStatus0] == CmOff && image[CmStatus1] == CmOff)
+            {
+                return Me7Eeprom95040Immo.Result.AlreadyOff;
+            }
+
+            bool checksum = image[CmStatus1] != CmOff;
+            image[CmStatus0] = CmOff;
+            image[CmStatus1] = CmOff;
+            if (checksum)
+            {
+                Me7Eeprom95040Checksum.WritePageChecksum(image, 1);
+            }
+
+            return Me7Eeprom95040Immo.Result.Applied;
         }
 
         public static Me7Eeprom95040Immo.Result TryEnable(byte[] image)
         {
-            return TrySet(image, ImmoOn, true);
+            if (!Fits(image))
+            {
+                return Me7Eeprom95040Immo.Result.Refused;
+            }
+
+            return Me7Eeprom95040Immo.Apply(image, true);
         }
 
         private static bool Fits(byte[] image)
@@ -57,40 +93,38 @@ namespace Communication
                 && (image.Length == EepromSize || image.Length == LargeEepromSize);
         }
 
-        private static Me7Eeprom95040Immo.Result TrySet(byte[] image, byte value, bool enable)
+        private static bool ClassicPair(byte[] image)
         {
-            if (!Fits(image))
+            return Status(image[Me7Eeprom95040Immo.Status0])
+                && Status(image[Me7Eeprom95040Immo.Status1]);
+        }
+
+        private static bool Status(byte value)
+        {
+            return value == ImmoOn || value == ImmoOff || value == 0x04;
+        }
+
+        private static bool CmImage(byte[] image)
+        {
+            return HasPart(image, PartOffset);
+        }
+
+        private static bool HasPart(byte[] image, int offset)
+        {
+            if (image.Length < offset + PartMark.Length)
             {
-                return Me7Eeprom95040Immo.Result.Refused;
+                return false;
             }
 
-            byte first = image[ImmoOffset1];
-            byte second = image[ImmoOffset2];
-            if (enable)
+            for (int i = 0; i < PartMark.Length; i++)
             {
-                if (first == ImmoOn && second == ImmoOn)
+                if (image[offset + i] != PartMark[i])
                 {
-                    return Me7Eeprom95040Immo.Result.AlreadyOn;
-                }
-
-                if (first != second || first != ImmoOff)
-                {
-                    return Me7Eeprom95040Immo.Result.Refused;
+                    return false;
                 }
             }
-            else if (first == ImmoOff && second == ImmoOff)
-            {
-                return Me7Eeprom95040Immo.Result.AlreadyOff;
-            }
-            else if (first != second)
-            {
-                return Me7Eeprom95040Immo.Result.Refused;
-            }
 
-            image[ImmoOffset1] = value;
-            image[ImmoOffset2] = value;
-            Me7Eeprom95040Checksum.WriteImmoPageChecksums(image);
-            return Me7Eeprom95040Immo.Result.Applied;
+            return true;
         }
     }
 }
