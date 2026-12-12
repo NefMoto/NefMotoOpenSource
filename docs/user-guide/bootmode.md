@@ -50,9 +50,13 @@ ME7.1 and ME7.5 have a pad pair for that net. Short the pads, or fit a switch ac
 
 ![ME7.1 boot pads](../images/me7.1-bootmode.png)
 
-ME7.1.1 boards differ. This one has a pad pair. On a board without them, ground flash pin 24. With the plugs to the right and the pin-1 mark at the top right of the flash, pin 24 is the second pin in from the left on the bottom edge.
+ME7.1.1 boards differ. This one has a pad pair. On a board without them, ground flash pin 24 as power comes up. With the plugs to the right and the pin-1 mark at the top right of the flash, pin 24 is the second pin in from the left on the bottom edge.
 
 ![ME7.1.1 boot pads](../images/me7.1.1-bootmode.png)
+
+An ST10F27x with a 29F800BB needs one more pull. A 6.7k resistor runs from P0L.5 to the reset controller. With P0L.4 grounded, that resistor holds P0L.5 low, and the UART loader stays silent. Flash pin 23 is +5 V. A 4.7k from that pin to P0.5 holds P0L.5 high against the 6.7k. Boot mode reads this flash as id `0x2258` and uses the `29F800BB` layout.
+
+![ST10 boot pull on an ME7.1.1](../images/me7.1.1-bootmode-ST10.png)
 
 Simos3 / EDC15 entry differs; use a pinout for that ECU.
 
