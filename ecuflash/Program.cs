@@ -214,7 +214,7 @@ namespace Ecuflash
 
         static int FinishOnChip(BootstrapInterface boot, string lowPath, string highPath)
         {
-            if (!boot.TryReadSt10Identification(out St10Identification.Chip chip))
+            if (!boot.TryReadF27xIdentification(out F27xIdentification.Chip chip))
             {
                 Error("On-chip identification was not read.");
                 return 1;

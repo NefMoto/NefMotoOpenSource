@@ -48,12 +48,12 @@ namespace Communication
                 Add(entries, "Device ID", "0x" + deviceID.ToString("X2") + " (" + DeviceName(deviceID) + ")");
             }
 
-            St10Identification.Chip chip;
-            bool identified = boot.TryReadSt10Identification(out chip);
+            F27xIdentification.Chip chip;
+            bool identified = boot.TryReadF27xIdentification(out chip);
             string family = CpuFamily(actualDeviceID);
             if (identified && chip.Known)
             {
-                family = "C16x/ST10 Family (" + chip.VariantText() + ")";
+                family = "F27x (" + chip.VariantText() + ")";
             }
 
             Add(entries, "CPU Family", family);
@@ -160,7 +160,7 @@ namespace Communication
                 case 0xA5: return "C167 (Old)";
                 case 0xB5: return "C165";
                 case 0xC5: return "C167";
-                case 0xD5: return "C167 (With ID) / ST10";
+                case 0xD5: return "identification registers present";
                 case 0xAA: return "Core Already Running";
                 default: return "Unknown";
             }
@@ -174,8 +174,8 @@ namespace Communication
                 case 0xA5: return "C16x Family (C167 Old)";
                 case 0xB5: return "C16x Family (C165)";
                 case 0xC5: return "C16x Family (C167)";
-                case 0xD5: return "C16x/ST10 Family (C167 with ID or ST10)";
-                case 0xAA: return "C16x/ST10 Family (Core Already Running)";
+                case 0xD5: return "identification registers present";
+                case 0xAA: return "core already running";
                 default: return "Unknown CPU Family";
             }
         }

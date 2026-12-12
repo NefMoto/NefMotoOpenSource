@@ -121,7 +121,7 @@ namespace Communication.Properties {
         }
 
         /// <summary>
-        ///   SPI EEPROM driver for C16x/ST10 SSC (ME7.1/7.5 95040). Image is SscEepromDriver.bin.
+        ///   SPI EEPROM driver for SSC (ME7.1/7.5 95040). Image is SscEepromDriver.bin.
         /// </summary>
         internal static byte[] BootmodeEepromDriverSSC {
             get {
@@ -131,7 +131,7 @@ namespace Communication.Properties {
         }
 
         /// <summary>
-        ///   SPI EEPROM driver for ST10/XC167 XSSC. From C167BootTool ST10XDriver.bin.
+        ///   SPI EEPROM driver for XSSC. Image is XsscEepromDriver.bin. Started from C167BootTool ST10XDriver.a66.
         /// </summary>
         internal static byte[] BootmodeEepromDriverXSSC {
             get {

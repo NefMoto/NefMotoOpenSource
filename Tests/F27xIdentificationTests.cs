@@ -23,7 +23,7 @@ using Xunit;
 
 namespace NefMotoOpenSource.Tests
 {
-    public class St10IdentificationTests
+    public class F27xIdentificationTests
     {
         [Theory]
         [InlineData(0x30D0, 0x1142, 832, 0x000C8000, true, "0x1142 (ST10F276E rev 2)")]
@@ -31,7 +31,7 @@ namespace NefMotoOpenSource.Tests
         [InlineData(0x3080, 0x0001, 512, 0x00078000, false, "0x0001")]
         public void Idmem_selects_the_on_chip_window(ushort mem, ushort chipId, int kilobytes, int highSize, bool xflash, string chipText)
         {
-            St10Identification.Chip chip = St10Identification.Decode(0x0040, mem, chipId, 0x0403, 0x0005);
+            F27xIdentification.Chip chip = F27xIdentification.Decode(0x0040, mem, chipId, 0x0403, 0x0005);
             Assert.True(chip.Known);
             Assert.Equal(kilobytes, chip.FlashKilobytes);
             Assert.Equal((uint)highSize, chip.HighSize);
@@ -46,7 +46,7 @@ namespace NefMotoOpenSource.Tests
         [InlineData(0x0040, 0x30E0, 0x0403, "IDMEM size 896 KB is not a known on-chip map")]
         public void A_register_that_is_not_a_known_map_is_refused(ushort prog, ushort mem, ushort manuf, string reason)
         {
-            St10Identification.Chip chip = St10Identification.Decode(prog, mem, 0x1140, manuf, 0x0005);
+            F27xIdentification.Chip chip = F27xIdentification.Decode(prog, mem, 0x1140, manuf, 0x0005);
             Assert.False(chip.Known);
             Assert.Equal(reason, chip.Reason);
         }
