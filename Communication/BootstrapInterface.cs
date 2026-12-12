@@ -2026,7 +2026,7 @@ namespace Communication
         /// <summary>
         /// Read the identification ESFRs. Retries while IDMEM bits 15 and 14 are set.
         /// </summary>
-        public bool TryReadSt10Identification(out St10Identification.Chip chip)
+        public bool TryReadF27xIdentification(out F27xIdentification.Chip chip)
         {
             chip = null;
             if (!IsConnected())
@@ -2037,7 +2037,7 @@ namespace Communication
 
             for (int attempt = 0; attempt < 8; attempt++)
             {
-                if (!TryCaptureSt10Identification(out chip))
+                if (!TryCaptureF27xIdentification(out chip))
                 {
                     return false;
                 }
@@ -2067,12 +2067,12 @@ namespace Communication
                 return false;
             }
 
-            if ((xpercon & St10Identification.XflashEnMask) == 0)
+            if ((xpercon & F27xIdentification.XflashEnMask) == 0)
             {
                 bool clearedXpen = false;
-                if ((syscon & St10Identification.XpenMask) != 0)
+                if ((syscon & F27xIdentification.XpenMask) != 0)
                 {
-                    if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon & ~St10Identification.XpenMask)))
+                    if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon & ~F27xIdentification.XpenMask)))
                     {
                         DisplayStatusMessage("Failed to clear XPEN before writing XPERCON.", StatusMessageType.USER);
                         return false;
@@ -2081,12 +2081,12 @@ namespace Communication
                     clearedXpen = true;
                 }
 
-                ushort enabled = (ushort)(xpercon | St10Identification.XflashEnMask);
-                if (!MiniMon_WriteWord(St10Identification.ResultAddress, enabled) || !RunEsfrRoutine(St10Identification.WriteXperconImage))
+                ushort enabled = (ushort)(xpercon | F27xIdentification.XflashEnMask);
+                if (!MiniMon_WriteWord(F27xIdentification.ResultAddress, enabled) || !RunEsfrRoutine(F27xIdentification.WriteXperconImage))
                 {
                     if (clearedXpen)
                     {
-                        MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | St10Identification.XpenMask));
+                        MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | F27xIdentification.XpenMask));
                     }
 
                     DisplayStatusMessage("Failed to set XFLASHEN.", StatusMessageType.USER);
@@ -2094,13 +2094,13 @@ namespace Communication
                 }
             }
 
-            if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | St10Identification.XpenMask)))
+            if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | F27xIdentification.XpenMask)))
             {
                 DisplayStatusMessage("Failed to set XPEN.", StatusMessageType.USER);
                 return false;
             }
 
-            if (!TryCaptureSt10Identification(out St10Identification.Chip check) || ((check.Xpercon & St10Identification.XflashEnMask) == 0))
+            if (!TryCaptureF27xIdentification(out F27xIdentification.Chip check) || ((check.Xpercon & F27xIdentification.XflashEnMask) == 0))
             {
                 DisplayStatusMessage("XFLASHEN did not stay set.", StatusMessageType.USER);
                 return false;
@@ -2110,21 +2110,21 @@ namespace Communication
             return true;
         }
 
-        bool TryCaptureSt10Identification(out St10Identification.Chip chip)
+        bool TryCaptureF27xIdentification(out F27xIdentification.Chip chip)
         {
             chip = null;
-            if (!RunEsfrRoutine(St10Identification.ReadImage))
+            if (!RunEsfrRoutine(F27xIdentification.ReadImage))
             {
                 return false;
             }
 
-            if (!MiniMon_ReadBlock(St10Identification.ResultAddress, 10, out byte[] raw) || (raw == null) || (raw.Length != 10))
+            if (!MiniMon_ReadBlock(F27xIdentification.ResultAddress, 10, out byte[] raw) || (raw == null) || (raw.Length != 10))
             {
                 DisplayStatusMessage("Identification registers were not read.", StatusMessageType.USER);
                 return false;
             }
 
-            chip = St10Identification.Decode(raw);
+            chip = F27xIdentification.Decode(raw);
             return true;
         }
 
@@ -2138,7 +2138,7 @@ namespace Communication
             }
 
             syscon = (ushort)word;
-            if ((syscon & St10Identification.RomEnMask) == 0)
+            if ((syscon & F27xIdentification.RomEnMask) == 0)
             {
                 DisplayStatusMessage("SYSCON ROMEN is clear (0x" + syscon.ToString("X4") + "). On-chip flash is not mapped.", StatusMessageType.USER);
                 return false;
@@ -2149,14 +2149,14 @@ namespace Communication
 
         bool RunEsfrRoutine(byte[] image)
         {
-            if (!MiniMon_WriteBlock(St10Identification.RoutineAddress, image, out byte functionResult))
+            if (!MiniMon_WriteBlock(F27xIdentification.RoutineAddress, image, out byte functionResult))
             {
                 DisplayStatusMessage("Failed to upload the identification routine (result=0x" + functionResult.ToString("X2") + ").", StatusMessageType.USER);
                 return false;
             }
 
             byte[] registers = new byte[16];
-            if (!MiniMon_Call(St10Identification.RoutineAddress, registers, out _))
+            if (!MiniMon_Call(F27xIdentification.RoutineAddress, registers, out _))
             {
                 DisplayStatusMessage("Identification routine did not return.", StatusMessageType.USER);
                 return false;

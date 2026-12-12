@@ -21,11 +21,11 @@ Contact by Email: nyet@nyet.org
 namespace Communication
 {
     /// <summary>
-    /// ST10 identification ESFRs and the on-chip flash window they select.
+    /// F27x identification ESFRs and the on-chip flash window they select.
     /// IDMEM low byte times 4 is the flash size in KB. Bits 15 and 14 stay set until
     /// the flash finishes initializing. The bootstrap byte 0xD5 does not name the part.
     /// </summary>
-    public static class St10Identification
+    public static class F27xIdentification
     {
         public const ushort ManufSt = 0x0403;
 
