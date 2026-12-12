@@ -3288,7 +3288,7 @@ namespace Communication
             bool slowInitSuccess = false;
             byte keyByte1; byte keyByte2;
 
-            DisplayStatusMessage("Starting slow init connection.", StatusMessageType.USER);
+            DisplayStatusMessage("Starting slow init connection.", StatusMessageType.PROGRESS);
 
             lock(mCommunicationDevice)
             {
