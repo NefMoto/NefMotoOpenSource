@@ -29,6 +29,14 @@ namespace Communication
     {
         public const ushort ManufSt = 0x0403;
 
+        const int St = 0x20;
+
+        const int Infineon = 0xC1;
+
+        const int St10F276E = 0x114;
+
+        const int C167Cs = 0x0C;
+
         public const int RomEnMask = 0x0400;
 
         public const int XpenMask = 0x0004;
@@ -79,15 +87,36 @@ namespace Communication
                 get { return FlashKilobytes > 512; }
             }
 
+            public bool RegistersRead
+            {
+                get { return (Manuf | Mem | ChipId | Prog | Xpercon) != 0; }
+            }
+
+            public bool IsC167Cs
+            {
+                get { return (Manuf >> 5) == Infineon && (ChipId >> 8) == C167Cs; }
+            }
+
             public string ManufText()
             {
-                return Hex(Manuf) + ((Manuf == ManufSt) ? " (ST)" : "");
+                int code = Manuf >> 5;
+                if ((code == St) || (code == Infineon))
+                {
+                    return Hex(Manuf) + " (" + ((code == St) ? "ST" : "Infineon") + ")";
+                }
+
+                return Hex(Manuf) + (RegistersRead ? "" : " (" + Reason + ")");
             }
 
             public string VariantText()
             {
+                if (IsC167Cs)
+                {
+                    return "C167CS rev 0x" + (ChipId & 0xFF).ToString("X2");
+                }
+
                 int id = (ChipId >> 4) & 0x0FFF;
-                if (id == 0x114)
+                if (id == St10F276E)
                 {
                     return "ST10F276E rev " + (ChipId & 0x0F);
                 }
@@ -97,28 +126,44 @@ namespace Communication
 
             public string ChipText()
             {
-                if (((ChipId >> 4) & 0x0FFF) == 0x114)
-                {
-                    return Hex(ChipId) + " (" + VariantText() + ")";
-                }
-
-                return VariantText();
+                string hex = Hex(ChipId);
+                string variant = VariantText();
+                return (variant == hex) ? hex : hex + " (" + variant + ")";
             }
 
             public string MemText()
             {
-                if (!Known)
+                if (!RegistersRead)
                 {
                     return Hex(Mem) + " (" + Reason + ")";
                 }
 
-                string name = (((Mem >> 12) & 0xF) == 3) ? "high-performance flash" : "standard flash";
-                return Hex(Mem) + " (" + name + ", " + FlashKilobytes + " KB)";
+                if ((Mem & 0xC000) != 0)
+                {
+                    return Hex(Mem) + " (flash size is not ready)";
+                }
+
+                int type = (Mem >> 12) & 0xF;
+                int kilobytes = Known ? FlashKilobytes : (Mem & 0x0FFF) * 4;
+                string name = Known
+                    ? ((type == 3) ? "high-performance flash" : "standard flash")
+                    : MemTypeName(type);
+                return Hex(Mem) + " (" + name + ", " + kilobytes + " KB)";
             }
 
             public string ProgText()
             {
-                return Hex(Prog);
+                if (!RegistersRead)
+                {
+                    return Hex(Prog);
+                }
+
+                int vpp = Prog >> 8;
+                int vdd = Prog & 0xFF;
+                string detail = ((vpp | vdd) == 0)
+                    ? "no programming voltage"
+                    : "VPP " + Volts(vpp) + ", VDD " + Volts(vdd);
+                return Hex(Prog) + " (" + detail + ")";
             }
 
             public string WindowText()
@@ -152,9 +197,15 @@ namespace Communication
                 Prog = prog,
                 Xpercon = xpercon,
             };
+            if (!result.RegistersRead)
+            {
+                result.Reason = "not present";
+                return result;
+            }
+
             if (manuf != ManufSt)
             {
-                result.Reason = "IDMANUF is not ST";
+                result.Reason = "IDMANUF is " + Hex(manuf);
                 return result;
             }
 
@@ -192,6 +243,26 @@ namespace Communication
         static string Hex(ushort value)
         {
             return "0x" + value.ToString("X4");
+        }
+
+        static string MemTypeName(int type)
+        {
+            switch (type)
+            {
+                case 0: return "no program memory";
+                case 1: return "mask ROM";
+                case 2: return "EEPROM";
+                case 3: return "flash";
+                case 4: return "OTP";
+                default: return "type " + type;
+            }
+        }
+
+        static string Volts(int raw)
+        {
+            int tenths = (25 * raw) / 32;
+            int frac = tenths % 10;
+            return (tenths / 10) + ((frac == 0) ? " V" : "." + frac + " V");
         }
     }
 }

@@ -55,20 +55,25 @@ namespace Communication
             {
                 family = "F27x (" + chip.VariantText() + ")";
             }
+            else if (identified && chip.IsC167Cs)
+            {
+                family = chip.VariantText();
+            }
 
             Add(entries, "CPU Family", family);
-            if (identified)
+            if (identified && chip.RegistersRead)
             {
                 Add(entries, "IDMANUF (F07Eh)", chip.ManufText());
                 Add(entries, "IDCHIP (F07Ch)", chip.ChipText());
                 Add(entries, "IDMEM (F07Ah)", chip.MemText());
                 Add(entries, "IDPROG (F078h)", chip.ProgText());
-                Add(entries, "On-chip flash", chip.WindowText());
             }
-            else
+            else if (identified)
             {
-                Add(entries, "On-chip flash", "Identification registers were not read");
+                Add(entries, "Identification registers", chip.Reason);
             }
+
+            Add(entries, "On-chip flash", identified ? chip.WindowText() : "Identification registers were not read");
 
             AddWord(entries, boot, 0x00FF12, "SYSCON Register (0x00FF12)", FormatSyscon);
             AddWord(entries, boot, 0x00FF0C, "BUSCON0 Register (0x00FF0C)", FormatBuscon);

@@ -44,6 +44,9 @@ namespace Communication
         private const int ImageTablePrefixPages = 20;
         private const int Page20 = 20;
         private const int Page31 = 31;
+        private const string Try95P08 = "Try --95P08 (1kB).";
+        private const string Try95160 = "Try --95160 (2kB).";
+        private const string Try16Bit = "Try --95080 (1kB) or --95160 (2kB).";
 
         /// <summary>
         /// Flags for a page-20 check when no flash table was found. Bit 6 is clear, so the
@@ -137,7 +140,7 @@ namespace Communication
                 && data.Length >= pageOffset + PageSize)
             {
                 ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)page, Page20MatchFlags);
-                ushort stored = (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
+                ushort stored = StoredChecksum(data, pageOffset);
                 if (stored == expected)
                 {
                     return Page20MatchFlags;
@@ -230,7 +233,7 @@ namespace Communication
                 return null;
             }
 
-            return "Try 95P08, 1024 bytes.";
+            return Try95P08;
         }
 
         /// <summary>
@@ -256,37 +259,75 @@ namespace Communication
             {
                 if (part == "95040" || part == "95P08")
                 {
-                    return "Try a 95080 or a 95160.";
+                    return Try16Bit;
                 }
 
                 if (part == "95080" || part == "95160")
                 {
-                    return "Try a 95P08.";
+                    return Try95P08;
                 }
 
                 return null;
             }
 
-            int pageOffset = Page31 * PageSize;
-            if (result.PagesInvalid != 1 || result.PageChecksumKinds[Page31] != PageChecksumKind.Bad)
-            {
-                return null;
-            }
-
-            ushort descriptor = (ushort)(PageDescriptors[Page31] & ~ChecksumBitMask);
-            ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)Page31, descriptor);
-            ushort stored = (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
-            if (stored != expected)
+            if (result.PagesInvalid != 1
+                || result.PageChecksumKinds[Page31] != PageChecksumKind.Bad
+                || !Page31MatchesCleared(data))
             {
                 return null;
             }
 
             if (part == "95040" || part == "95P08" || part == "95080")
             {
-                return "Try a 95160.";
+                return Try95160;
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Warning for a saved EEPROM read, or null when the named part's page
+        /// checksums match. A single page-31 miss names a 95160. Some bad pages
+        /// mean the image is damaged. Every page failing can be the wrong part
+        /// or an image with no checksums.
+        /// </summary>
+        public static string ReadSuspectWarning(string part, byte[] data)
+        {
+            if (part == null || data == null || data.Length < EepromSize)
+            {
+                return null;
+            }
+
+            ValidationResult result = Validate(data);
+            if (result.AllChecksumPagesValid || result.PagesChecked == 0)
+            {
+                return null;
+            }
+
+            string advice = ImmoPartAdvice(part, data);
+            if (advice != null && result.PagesInvalid != result.PagesChecked)
+            {
+                return "EEPROM does not match " + part + ". " + advice;
+            }
+
+            if (ProbeWindowMatches(data))
+            {
+                if (Page31MatchesCleared(data))
+                {
+                    return "EEPROM does not match " + part + ". " + Try95160;
+                }
+
+                return "EEPROM does not match " + part + ". Blank pages in the first 512 bytes usually mean a longer part.";
+            }
+
+            string counts = result.PagesInvalid + " bad / " + result.PagesChecked + " checked";
+            if (result.PagesInvalid < result.PagesChecked)
+            {
+                return "EEPROM page checksums failed (" + counts + "). The image is bad.";
+            }
+
+            string hint = advice == null ? "" : " " + advice;
+            return "EEPROM page checksums failed (" + counts + "). The part may be wrong, or the image is bad." + hint;
         }
 
         private static string MapChip(string deviceName)
@@ -302,6 +343,58 @@ namespace Communication
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// True when a 512-byte probe uses this address form. A full image skips
+        /// blank pages and scores a 95160 page 31 with bit 6 clear. The probe is
+        /// only 512 bytes, so those same pages are accepted here. An all-blank
+        /// window does not match.
+        /// </summary>
+        public static bool ProbeWindowMatches(byte[] data)
+        {
+            ValidationResult result = Validate(data);
+            if (result.AllChecksumPagesValid)
+            {
+                return true;
+            }
+
+            if (data == null || data.Length < EepromSize || result.PagesChecked == 0)
+            {
+                return false;
+            }
+
+            bool matched = false;
+            for (int page = 0; page < PageCount; page++)
+            {
+                PageChecksumKind kind = result.PageChecksumKinds[page];
+                if (kind == PageChecksumKind.Ok)
+                {
+                    matched = true;
+                    continue;
+                }
+
+                if (kind != PageChecksumKind.Bad)
+                {
+                    continue;
+                }
+
+                int pageOffset = page * PageSize;
+                if (IsBlankPage(data, pageOffset))
+                {
+                    continue;
+                }
+
+                if (page == Page31 && Page31MatchesCleared(data))
+                {
+                    matched = true;
+                    continue;
+                }
+
+                return false;
+            }
+
+            return matched;
         }
 
         public static ValidationResult Validate(byte[] data, ushort[] imageTable = null)
@@ -329,7 +422,7 @@ namespace Communication
                 }
 
                 ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)page, descriptor);
-                ushort stored = (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
+                ushort stored = StoredChecksum(data, pageOffset);
                 result.PagesChecked++;
                 if (stored != expected)
                 {
@@ -438,7 +531,7 @@ namespace Communication
                 }
 
                 ushort expected = CalculatePageChecksum(data, pageOffset, (ushort)page, descriptor);
-                ushort stored = (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
+                ushort stored = StoredChecksum(data, pageOffset);
                 if (stored == expected)
                 {
                     continue;
@@ -481,6 +574,23 @@ namespace Communication
         private static bool Is95160(byte[] data)
         {
             return data != null && data.Length >= 2048;
+        }
+
+        private static bool Page31MatchesCleared(byte[] data)
+        {
+            int pageOffset = Page31 * PageSize;
+            if (data == null || data.Length < pageOffset + PageSize)
+            {
+                return false;
+            }
+
+            ushort cleared = (ushort)(PageDescriptors[Page31] & ~ChecksumBitMask);
+            return StoredChecksum(data, pageOffset) == CalculatePageChecksum(data, pageOffset, (ushort)Page31, cleared);
+        }
+
+        private static ushort StoredChecksum(byte[] data, int pageOffset)
+        {
+            return (ushort)(data[pageOffset + 14] | (data[pageOffset + 15] << 8));
         }
 
         private static bool IsBlankPage(byte[] data, int pageOffset)

@@ -19,7 +19,7 @@ The shipped descriptor list is the ME7.1 and ME7.5 map. `TryCopyImageTable` repl
 ## Families
 
 - **ME7.1 and ME7.5.** Chip select P4.7. The map starts at byte 0 and matches the shipped list.
-- **ME7.1.1, 95040.** Chip select P6.3. A real 512-byte chip on this pin also starts at byte 0. Do not reject every 512-byte read on P6.3. `P63SizeAdvice` says `Try 95P08, 1024 bytes.` only when every shipped page fails.
+- **ME7.1.1, 95040.** Chip select P6.3. A real 512-byte chip on this pin also starts at byte 0. Do not reject every 512-byte read on P6.3. `P63SizeAdvice` says `Try --95P08 (1kB).` only when every shipped page fails.
 - **ME7.1.1, 95P08.** SPI type `Type95040` (type 1), one address byte with A8 and A9 in the opcode, 1024 bytes, P6.3 select. The map occupies the first 512 bytes. Bytes past 512 are not checksummed and are not rewritten. On the images that match the shipped list, the read reports ok or how many shipped pages failed.
 - **95080 and larger.** SPI type `Type95080To95320`, a 16-bit address. A `95160` is 2048 bytes and is scored on the first 512 bytes. A `95080` read of a 95040-sized map is a different part. Do not score it as a `95P08` or a `95160`. When the first 512 pass the shipped list, the status says the chip looks like a 95040. When they do not, and page 0 byte 15 is not `0x5A`, the size is unverified.
 
