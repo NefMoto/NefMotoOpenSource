@@ -95,6 +95,7 @@ On **Flashing**, the layout combo is **disabled**. Layout comes from the flash d
 - **`ecuflash bootmode reset`** sends command `0x32` and closes the port. It does not connect again. The boot pin is sampled on that reset. Held, the chip waits for the loader. Released, the chip starts from flash
 - **Verify Write** — checked, each programmed sector is checksummed after the write. Unchecked, a bootmode write does not checksum. A matching sector is still skipped before erase
 - **Verify Read** — checked, each transferred sector is checksummed after the read. Unchecked, a bootmode read does not checksum
+- `ecuflash bootmode read onchip LOW HIGH` reads 32768 bytes at `0x000000` and the on-chip flash from `0x018000` through the end `IDMEM` names. A 512 KB part stops at `0x08FFFF`. A 768 KB part reads through `0x0CFFFF`, and an 832 KB part through `0x0DFFFF`. The two larger maps include XFLASH at `0x090000`, so that read sets `XFLASHEN` and `XPEN` and leaves `ROMEN` set. It does not read the external flash chip. An `IDMEM` value that is not one of those sizes is not read. `bootmode info` prints `IDMANUF`, `IDCHIP`, `IDMEM`, `IDPROG`, and that window. `LOW` and `HIGH` are the output files. An existing file is left in place
 - Variant (ME7 vs Simos3 vs EDC15) is taken from the detected layout base (ME7 `0x800000`, Simos3/EDC15 `0x400000`). There is no separate variant dropdown.
 
 **File > Choose Flash File** still loads a `.bin` for write.
