@@ -131,6 +131,11 @@ namespace Ecuflash
                 return RunBootmodeReset(request);
             }
 
+            if (request.OnChip)
+            {
+                return RunOnChip(request);
+            }
+
             byte[]? image = null;
             if (request.InputPath != null)
             {
@@ -186,6 +191,71 @@ namespace Ecuflash
             }
 
             return RunBootmodeInfo(request, device);
+        }
+
+        static int RunOnChip(Request request)
+        {
+            string low = request.OutputPath!;
+            string high = request.InputPath!;
+            if (File.Exists(low))
+            {
+                Error("File already exists: " + Path.GetFullPath(low) + ". Pass a different output file name.");
+                return 1;
+            }
+
+            if (File.Exists(high))
+            {
+                Error("File already exists: " + Path.GetFullPath(high) + ". Pass a different output file name.");
+                return 1;
+            }
+
+            return RunOnDevice(request, device => WithBoot(request, device, boot => FinishOnChip(boot, low, high)));
+        }
+
+        static int FinishOnChip(BootstrapInterface boot, string lowPath, string highPath)
+        {
+            if (!boot.TryReadSt10Identification(out St10Identification.Chip chip))
+            {
+                Error("On-chip identification was not read.");
+                return 1;
+            }
+
+            Progress(chip.Summary());
+            if (!chip.Known)
+            {
+                Error(chip.Reason + ".");
+                return 1;
+            }
+
+            if (chip.IncludesXflash)
+            {
+                if (!boot.TryEnableXflash(chip.Xpercon))
+                {
+                    Error("XFLASH was not enabled. The read stopped before 0x090000.");
+                    return 1;
+                }
+            }
+            else if (!boot.OnChipRomIsEnabled())
+            {
+                Error("On-chip flash is not mapped.");
+                return 1;
+            }
+
+            if (!boot.ReadCpuMemory(BootstrapInterface.OnChipLowAddress, BootstrapInterface.OnChipLowSize, out byte[] low)
+                || (low == null)
+                || !boot.ReadCpuMemory(BootstrapInterface.OnChipHighAddress, chip.HighSize, out byte[] high)
+                || (high == null))
+            {
+                Error("On-chip read failed.");
+                return 1;
+            }
+
+            if (!SaveImmoBytes(lowPath, low) || !SaveImmoBytes(highPath, high))
+            {
+                return 1;
+            }
+
+            return 0;
         }
 
         static int RunBootmodeReset(Request request)
@@ -2365,9 +2435,19 @@ namespace Ecuflash
 
                 request.HeldEeprom = true;
             }
+            else if (mode.Equals("onchip", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Kwp || !request.Read)
+                {
+                    error = "Pass bootmode read onchip LOW HIGH.";
+                    return false;
+                }
+
+                request.OnChip = true;
+            }
             else if (!mode.Equals("full", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Mode must be full, diff, cal, or eeprom.";
+                error = "Mode must be full, diff, cal, eeprom, or onchip.";
                 return false;
             }
 
@@ -2383,6 +2463,21 @@ namespace Ecuflash
             IReadOnlyList<string> files = Trailing(positionals, 3);
             if (request.Read)
             {
+                if (request.OnChip)
+                {
+                    if (files.Count != 2)
+                    {
+                        error = files.Count < 2
+                            ? "An on-chip read needs LOW and HIGH."
+                            : "An on-chip read takes LOW and HIGH.";
+                        return false;
+                    }
+
+                    request.OutputPath = files[0];
+                    request.InputPath = files[1];
+                    return Accept(request, out error);
+                }
+
                 if (request.Diff)
                 {
                     if (files.Count != 2)
@@ -2746,6 +2841,7 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
             writer.WriteLine("       ecuflash kwp read <cal|eeprom> FILE");
             writer.WriteLine("       ecuflash bootmode read full FILE");
+            writer.WriteLine("       ecuflash bootmode read onchip LOW HIGH");
             writer.WriteLine("       ecuflash <kwp|bootmode> read diff BASE OUT");
             writer.WriteLine("       ecuflash <kwp|bootmode> write <full|diff> FILE");
             writer.WriteLine("       ecuflash kwp write cal FILE");
@@ -2781,6 +2877,7 @@ namespace Ecuflash
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
             Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
+            Command(writer, "bootmode read onchip", "Read on-chip flash to LOW and HIGH. The length follows IDMEM.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
             Command(writer, "bootmode write full", "Write FILE.");
             Command(writer, "bootmode write diff", "Write sectors that differ from FILE.");
@@ -3009,6 +3106,7 @@ namespace Ecuflash
             public bool EepromWrite;
             public string? EepromPart;
             public bool Reset;
+            public bool OnChip;
             public int Verbosity;
             public bool Debug;
         }

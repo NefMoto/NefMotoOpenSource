@@ -303,11 +303,27 @@ namespace NefMotoOpenSource.Tests
             Assert.Null(request.EepromPart);
         }
 
+        [Fact]
+        public void Bootmode_read_onchip_takes_low_and_high()
+        {
+            Program.Request request = Parse("bootmode", "read", "onchip", "low.bin", "high.bin");
+            Assert.True(request.OnChip);
+            Assert.True(request.Read);
+            Assert.False(request.Kwp);
+            Assert.Equal("low.bin", request.OutputPath);
+            Assert.Equal("high.bin", request.InputPath);
+        }
+
         [Theory]
         [InlineData("kwp read eeprom", "kwp read eeprom needs FILE.")]
         [InlineData("kwp read eeprom a.bin b.bin", "kwp read eeprom takes one FILE.")]
         [InlineData("kwp write eeprom a.bin", "Pass kwp read eeprom FILE.")]
         [InlineData("bootmode read eeprom a.bin", "Pass bootmode eeprom read FILE.")]
+        [InlineData("kwp read onchip a.bin b.bin", "Pass bootmode read onchip LOW HIGH.")]
+        [InlineData("bootmode read onchip low.bin", "An on-chip read needs LOW and HIGH.")]
+        [InlineData("bootmode read onchip a.bin b.bin c.bin", "An on-chip read takes LOW and HIGH.")]
+        [InlineData("bootmode write onchip a.bin b.bin", "Pass bootmode read onchip LOW HIGH.")]
+        [InlineData("bootmode read onchip a.bin b.bin --layout 29F800BB", "Boot mode reads the chip id. Do not pass --layout.")]
         [InlineData("kwp read eeprom out.bin --95040", "An EEPROM part applies to bootmode immo off, lockout clear, eeprom read, or eeprom write.")]
         [InlineData("kwp read eeprom out.bin --24C04", "Unknown option --24C04.")]
         [InlineData("bootmode eeprom read a.bin --24C04", "Unknown option --24C04.")]

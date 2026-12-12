@@ -2004,67 +2004,229 @@ namespace Communication
                 return false;
             }
 
+            if (!ReadCpuMemory(actualStartAddress, size, out data, progressCallback, sectorNumber, totalSectors))
+            {
+                return false;
+            }
+
+            DisplayStatusMessage($"External flash read completed successfully: {size} bytes read from offset 0x{startAddress:X6}", StatusMessageType.LOG);
+            return true;
+        }
+
+        /// <summary>
+        /// On-chip window at CPU 0x000000. 32768 bytes. Corpus name *-000000.bin.
+        /// </summary>
+        public const uint OnChipLowAddress = 0x000000;
+
+        public const uint OnChipLowSize = 0x8000;
+
+        /// <summary>On-chip window at CPU 0x018000. The length comes from IDMEM.</summary>
+        public const uint OnChipHighAddress = 0x018000;
+
+        /// <summary>
+        /// Read the identification ESFRs. Retries while IDMEM bits 15 and 14 are set.
+        /// </summary>
+        public bool TryReadSt10Identification(out St10Identification.Chip chip)
+        {
+            chip = null;
+            if (!IsConnected())
+            {
+                DisplayStatusMessage("Not connected to ECU. Cannot read the identification registers.", StatusMessageType.USER);
+                return false;
+            }
+
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                if (!TryCaptureSt10Identification(out chip))
+                {
+                    return false;
+                }
+
+                if ((chip.Mem & 0xC000) == 0)
+                {
+                    break;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>ROMEN set, so the internal flash is mapped. Does not write SYSCON.</summary>
+        public bool OnChipRomIsEnabled()
+        {
+            return SysconKeepsOnChipRom(out _);
+        }
+
+        /// <summary>
+        /// Set XFLASHEN, then XPEN. Leaves ROMEN as it was. XPERCON is not written while XPEN is set.
+        /// </summary>
+        public bool TryEnableXflash(ushort xpercon)
+        {
+            if (!SysconKeepsOnChipRom(out ushort syscon))
+            {
+                return false;
+            }
+
+            if ((xpercon & St10Identification.XflashEnMask) == 0)
+            {
+                bool clearedXpen = false;
+                if ((syscon & St10Identification.XpenMask) != 0)
+                {
+                    if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon & ~St10Identification.XpenMask)))
+                    {
+                        DisplayStatusMessage("Failed to clear XPEN before writing XPERCON.", StatusMessageType.USER);
+                        return false;
+                    }
+
+                    clearedXpen = true;
+                }
+
+                ushort enabled = (ushort)(xpercon | St10Identification.XflashEnMask);
+                if (!MiniMon_WriteWord(St10Identification.ResultAddress, enabled) || !RunEsfrRoutine(St10Identification.WriteXperconImage))
+                {
+                    if (clearedXpen)
+                    {
+                        MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | St10Identification.XpenMask));
+                    }
+
+                    DisplayStatusMessage("Failed to set XFLASHEN.", StatusMessageType.USER);
+                    return false;
+                }
+            }
+
+            if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | St10Identification.XpenMask)))
+            {
+                DisplayStatusMessage("Failed to set XPEN.", StatusMessageType.USER);
+                return false;
+            }
+
+            if (!TryCaptureSt10Identification(out St10Identification.Chip check) || ((check.Xpercon & St10Identification.XflashEnMask) == 0))
+            {
+                DisplayStatusMessage("XFLASHEN did not stay set.", StatusMessageType.USER);
+                return false;
+            }
+
+            DisplayStatusMessage("XFLASHEN and XPEN are set. ROMEN stays set.", StatusMessageType.PROGRESS);
+            return true;
+        }
+
+        bool TryCaptureSt10Identification(out St10Identification.Chip chip)
+        {
+            chip = null;
+            if (!RunEsfrRoutine(St10Identification.ReadImage))
+            {
+                return false;
+            }
+
+            if (!MiniMon_ReadBlock(St10Identification.ResultAddress, 10, out byte[] raw) || (raw == null) || (raw.Length != 10))
+            {
+                DisplayStatusMessage("Identification registers were not read.", StatusMessageType.USER);
+                return false;
+            }
+
+            chip = St10Identification.Decode(raw);
+            return true;
+        }
+
+        bool SysconKeepsOnChipRom(out ushort syscon)
+        {
+            syscon = 0;
+            if (!MiniMon_ReadWord(SYSCON_Addr, out uint word))
+            {
+                DisplayStatusMessage("SYSCON was not read.", StatusMessageType.USER);
+                return false;
+            }
+
+            syscon = (ushort)word;
+            if ((syscon & St10Identification.RomEnMask) == 0)
+            {
+                DisplayStatusMessage("SYSCON ROMEN is clear (0x" + syscon.ToString("X4") + "). On-chip flash is not mapped.", StatusMessageType.USER);
+                return false;
+            }
+
+            return true;
+        }
+
+        bool RunEsfrRoutine(byte[] image)
+        {
+            if (!MiniMon_WriteBlock(St10Identification.RoutineAddress, image, out byte functionResult))
+            {
+                DisplayStatusMessage("Failed to upload the identification routine (result=0x" + functionResult.ToString("X2") + ").", StatusMessageType.USER);
+                return false;
+            }
+
+            byte[] registers = new byte[16];
+            if (!MiniMon_Call(St10Identification.RoutineAddress, registers, out _))
+            {
+                DisplayStatusMessage("Identification routine did not return.", StatusMessageType.USER);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Read CPU addresses through MiniMon. Does not write SYSCON or the external-flash bus.
+        /// </summary>
+        public bool ReadCpuMemory(uint address, uint size, out byte[] data, Action<uint, uint> progressCallback = null, int sectorNumber = 0, int totalSectors = 0)
+        {
+            data = null;
+
+            if (!IsConnected())
+            {
+                DisplayStatusMessage("Not connected to ECU. Cannot read memory.", StatusMessageType.USER);
+                return false;
+            }
+
+            if ((size == 0) || (size > int.MaxValue) || (address + size < address))
+            {
+                DisplayStatusMessage("Invalid read size: " + size + " bytes at 0x" + address.ToString("X6") + ".", StatusMessageType.USER);
+                return false;
+            }
+
             data = new byte[size];
-            uint totalBytesRead = 0;
             uint offset = 0;
             ushort blockSize = DefaultBlockLength;
-            int totalBlocks = (int)((size + blockSize - 1) / blockSize);
-
-            // Read flash in blocks
-            int blockNumber = 0;
             while (offset < size)
             {
-                blockNumber++;
-                // Adjust block size for last block
                 ushort currentBlockSize = blockSize;
                 if ((size - offset) < blockSize)
                 {
                     currentBlockSize = (ushort)(size - offset);
                 }
 
-                uint currentAddress = actualStartAddress + offset;
+                uint currentAddress = address + offset;
                 byte[] blockData;
-
                 if (!MiniMon_ReadBlock(currentAddress, currentBlockSize, out blockData))
                 {
-                    DisplayStatusMessage($"Failed to read flash block {blockNumber} at address 0x{currentAddress:X6} (offset 0x{offset:X6})", StatusMessageType.USER);
-                    DisplayStatusMessage($"ReadExternalFlash: Block {blockNumber} read failed at address 0x{currentAddress:X6}", StatusMessageType.LOG);
+                    DisplayStatusMessage($"Failed to read memory at 0x{currentAddress:X6}.", StatusMessageType.USER);
+                    data = null;
                     return false;
                 }
 
-                if (blockData == null || blockData.Length != currentBlockSize)
+                if ((blockData == null) || (blockData.Length != currentBlockSize))
                 {
-                    DisplayStatusMessage($"ReadExternalFlash: Block {blockNumber} data length mismatch: expected {currentBlockSize}, got {(blockData?.Length ?? 0)}", StatusMessageType.LOG);
-                    DisplayStatusMessage($"Failed to read flash block {blockNumber}: data length mismatch", StatusMessageType.USER);
+                    DisplayStatusMessage($"Failed to read memory at 0x{currentAddress:X6}: length mismatch.", StatusMessageType.USER);
+                    data = null;
                     return false;
                 }
 
                 Array.Copy(blockData, 0, data, (int)offset, currentBlockSize);
-                totalBytesRead += currentBlockSize;
                 offset += currentBlockSize;
-
-                // Report progress
-                if (progressCallback != null)
+                progressCallback?.Invoke(offset, size);
+                if ((offset % (blockSize * 10) == 0) || (offset >= size))
                 {
-                    progressCallback(totalBytesRead, size);
-                }
-
-                // Update status message periodically (no % symbol - that's reserved for overall progress)
-                // Show sector progress and bytes read in current sector
-                if (offset % (blockSize * 10) == 0 || offset >= size)
-                {
-                    if (sectorNumber > 0 && totalSectors > 0)
+                    if ((sectorNumber > 0) && (totalSectors > 0))
                     {
                         DisplayStatusMessage($"Reading flash: {sectorNumber}/{totalSectors} sectors, {offset}/{size} bytes in sector", StatusMessageType.LOG);
                     }
                     else
                     {
-                        DisplayStatusMessage($"Reading flash: {offset}/{size} bytes", StatusMessageType.LOG);
+                        DisplayStatusMessage($"Reading 0x{address:X6}: {offset}/{size} bytes", StatusMessageType.LOG);
                     }
                 }
             }
 
-            DisplayStatusMessage($"External flash read completed successfully: {size} bytes read from offset 0x{startAddress:X6}", StatusMessageType.LOG);
             return true;
         }
 

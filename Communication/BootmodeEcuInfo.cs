@@ -48,7 +48,28 @@ namespace Communication
                 Add(entries, "Device ID", "0x" + deviceID.ToString("X2") + " (" + DeviceName(deviceID) + ")");
             }
 
-            Add(entries, "CPU Family", CpuFamily(actualDeviceID));
+            St10Identification.Chip chip;
+            bool identified = boot.TryReadSt10Identification(out chip);
+            string family = CpuFamily(actualDeviceID);
+            if (identified && chip.Known)
+            {
+                family = "C16x/ST10 Family (" + chip.VariantText() + ")";
+            }
+
+            Add(entries, "CPU Family", family);
+            if (identified)
+            {
+                Add(entries, "IDMANUF (F07Eh)", chip.ManufText());
+                Add(entries, "IDCHIP (F07Ch)", chip.ChipText());
+                Add(entries, "IDMEM (F07Ah)", chip.MemText());
+                Add(entries, "IDPROG (F078h)", chip.ProgText());
+                Add(entries, "On-chip flash", chip.WindowText());
+            }
+            else
+            {
+                Add(entries, "On-chip flash", "Identification registers were not read");
+            }
+
             AddWord(entries, boot, 0x00FF12, "SYSCON Register (0x00FF12)", FormatSyscon);
             AddWord(entries, boot, 0x00FF0C, "BUSCON0 Register (0x00FF0C)", FormatBuscon);
             AddWord(entries, boot, 0x00FF14, "BUSCON1 Register (0x00FF14)", FormatBuscon);
@@ -154,7 +175,7 @@ namespace Communication
                 case 0xB5: return "C16x Family (C165)";
                 case 0xC5: return "C16x Family (C167)";
                 case 0xD5: return "C16x/ST10 Family (C167 with ID or ST10)";
-                case 0xAA: return "C16x/ST10 Family (Cannot determine specific variant - Core Already Running)";
+                case 0xAA: return "C16x/ST10 Family (Core Already Running)";
                 default: return "Unknown CPU Family";
             }
         }

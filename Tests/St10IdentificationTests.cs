@@ -1,0 +1,56 @@
+/*
+Nefarious Motorsports ME7 ECU Flasher
+Copyright (C) 2026  Nefarious Motorsports Inc
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+Contact by Email: nyet@nyet.org
+*/
+
+using Communication;
+using Xunit;
+
+namespace NefMotoOpenSource.Tests
+{
+    public class St10IdentificationTests
+    {
+        [Theory]
+        [InlineData(0x30D0, 0x1142, 832, 0x000C8000, true, "0x1142 (ST10F276E rev 2)")]
+        [InlineData(0x30C0, 0x0001, 768, 0x000B8000, true, "0x0001")]
+        [InlineData(0x3080, 0x0001, 512, 0x00078000, false, "0x0001")]
+        public void Idmem_selects_the_on_chip_window(ushort mem, ushort chipId, int kilobytes, int highSize, bool xflash, string chipText)
+        {
+            St10Identification.Chip chip = St10Identification.Decode(0x0040, mem, chipId, 0x0403, 0x0005);
+            Assert.True(chip.Known);
+            Assert.Equal(kilobytes, chip.FlashKilobytes);
+            Assert.Equal((uint)highSize, chip.HighSize);
+            Assert.Equal(xflash, chip.IncludesXflash);
+            Assert.Equal(chipText, chip.ChipText());
+        }
+
+        [Theory]
+        [InlineData(0x0040, 0x30D0, 0x0000, "IDMANUF is not ST")]
+        [InlineData(0x0040, 0xF040, 0x0403, "flash size is not ready")]
+        [InlineData(0x0040, 0x10D0, 0x0403, "IDMEM is not flash")]
+        [InlineData(0x0040, 0x30E0, 0x0403, "IDMEM size 896 KB is not a known on-chip map")]
+        public void A_register_that_is_not_a_known_map_is_refused(ushort prog, ushort mem, ushort manuf, string reason)
+        {
+            St10Identification.Chip chip = St10Identification.Decode(prog, mem, 0x1140, manuf, 0x0005);
+            Assert.False(chip.Known);
+            Assert.Equal(reason, chip.Reason);
+        }
+    }
+}
+
+// vi: set sw=4 ts=8 expandtab:
