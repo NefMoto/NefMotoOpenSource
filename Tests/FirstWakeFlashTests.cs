@@ -40,11 +40,16 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.False(FirstWakeFlashCodec.TimingSet(new byte[] { 0x00, 0x78, 0x8B }, out _));
 
-            byte[] openP2 = { 0x00, 0x00, 0xFF, 0x00, 0x28, 0x00 };
+            byte[] openP2 = { 0x00, 0x00, 0xFF, 0x01, 0x28, 0x00 };
+            Assert.False(AccessTimingParameters.EchoLimits(openP2, out _));
             Assert.True(FirstWakeFlashCodec.TimingSet(openP2, out TimingParameters set));
             Assert.Equal(0, set.P4TesterInterByteTimeMinMs);
             Assert.Equal(KWP2000SettingsDefaults.P2DefaultECUResponseMaxTimeMs, set.P2ECUResponseTimeMaxMs);
             Assert.True(set.P3TesterResponseTimeMinMs > set.P4TesterInterByteTimeMinMs);
+
+            byte[] settable = { 0x00, 0x00, 0x28, 0x00, 0x14, 0x00 };
+            Assert.True(AccessTimingParameters.EchoLimits(settable, out TimingParameters echoed));
+            Assert.Equal(1000, echoed.P2ECUResponseTimeMaxMs);
         }
 
         [Theory]
