@@ -301,6 +301,24 @@ namespace Communication
         protected CommunicationAction CurrentAction { get; private set; }
     }
 
+    // Percent moves the GUI bar. Text is the line a subscriber prints.
+    // ReportProgress does not also send a status message.
+    public readonly struct ProgressSample
+    {
+        public ProgressSample(float percent, string text, bool pane, bool holdLine)
+        {
+            Percent = percent;
+            Text = text;
+            Pane = pane;
+            HoldLine = holdLine;
+        }
+
+        public float Percent { get; }
+        public string Text { get; }
+        public bool Pane { get; }
+        public bool HoldLine { get; }
+    }
+
     public abstract class CommunicationInterface : INotifyPropertyChanged
     {
         public enum ConnectionStatusType
@@ -541,6 +559,12 @@ namespace Communication
         private readonly DisplayStatusMessageDelegate mDisplayStatusMessage;
         public event DisplayUserPrompt mDisplayUserPrompt;
         public event BeginDisplayUserPromptDelegate mBeginDisplayUserPrompt;
+        public event Action<ProgressSample> ProgressSampled;
+
+        protected void ReportProgress(ProgressSample sample)
+        {
+            ProgressSampled?.Invoke(sample);
+        }
 
         public void DisplayStatusMessage(string message, StatusMessageType messageType)
         {

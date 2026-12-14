@@ -324,24 +324,12 @@ namespace ECUFlasher
         {
             if (message != null)
             {
-                if (KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
-                {
-                    SetPercentBar(slowInitPercent);
-                    return;
-                }
-
                 if ((messageType == StatusMessageType.USER)
                     || (messageType == StatusMessageType.ERROR)
                     || (messageType == StatusMessageType.PROGRESS))
                 {
                     mStatusTextBuilder.AppendLine(message);
                     OnPropertyChanged(new PropertyChangedEventArgs("StatusText"));
-                }
-
-                if (KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out int secondsTotal))
-                {
-                    float done = (secondsTotal <= 0) ? 100f : (100f * (secondsTotal - secondsLeft) / secondsTotal);
-                    SetPercentBar(done);
                 }
             }
         }

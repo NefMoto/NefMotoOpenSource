@@ -37,6 +37,7 @@ namespace Ecuflash
 
         static readonly object LogLock = new object();
         static bool PercentOnLine;
+        static bool PercentFinished;
         static readonly uint[] KnownBaudRates = { 9600, 10400, 38400, 52800, 124800 };
         static bool Force;
         static int Verbosity;
@@ -95,7 +96,18 @@ namespace Ecuflash
                 return ListLayouts();
             }
 
-            return Run(request);
+            int status;
+            try
+            {
+                status = Run(request);
+            }
+            finally
+            {
+                // A line still open stopped short of 100%. Finish it before the prompt.
+                FinishRewrittenLine();
+            }
+
+            return status;
         }
 
         static int Run(Request request)
@@ -1842,6 +1854,7 @@ namespace Ecuflash
             bool operationSucceeded = false;
             if (showPercent)
             {
+                PercentFinished = false;
                 operation.PercentCompletedEvent += WritePercent;
             }
             operation.CompletedOperationEvent += (op, success) =>
@@ -1861,6 +1874,7 @@ namespace Ecuflash
             if (showPercent)
             {
                 operation.PercentCompletedEvent -= WritePercent;
+                FinishRewrittenLine();
             }
 
             if (finished)
@@ -2171,6 +2185,23 @@ namespace Ecuflash
         static void HookPrompts(CommunicationInterface comm)
         {
             comm.mBeginDisplayUserPrompt += BeginPrompt;
+            comm.ProgressSampled += OnProgressSample;
+        }
+
+        static void OnProgressSample(ProgressSample sample)
+        {
+            if (string.IsNullOrEmpty(sample.Text))
+            {
+                return;
+            }
+
+            if (sample.HoldLine)
+            {
+                WriteRewritten(sample.Text, sample.Percent >= 100f);
+                return;
+            }
+
+            Err(sample.Text);
         }
 
         static void BeginPrompt(string title, string message, UserPromptType promptType, Action<UserPromptResult> completed)
@@ -3392,26 +3423,6 @@ namespace Ecuflash
                 return;
             }
 
-            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out _))
-            {
-                WriteRewritten(message, secondsLeft == 0);
-                return;
-            }
-
-            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
-            {
-                if (slowInitPercent >= 100)
-                {
-                    WriteRewritten("Address byte sent.", true);
-                }
-                else
-                {
-                    WriteRewritten("Address byte " + slowInitPercent + "%", false);
-                }
-
-                return;
-            }
-
             int need;
             switch (messageType)
             {
@@ -3465,14 +3476,32 @@ namespace Ecuflash
             }
         }
 
-        static void WritePercent(float percentComplete)
+        static void FinishRewrittenLine()
         {
-            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", false);
+            lock (LogLock)
+            {
+                if (!PercentOnLine)
+                {
+                    return;
+                }
+
+                Console.Error.WriteLine();
+                PercentOnLine = false;
+                LineColumns = PercentColumns;
+            }
         }
 
-        static void WritePercent(float percentComplete, bool done)
+        static void WritePercent(float percentComplete)
         {
-            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", done);
+            int shown = (int)Math.Floor(percentComplete);
+            bool done = shown >= 100;
+            if (done && PercentFinished)
+            {
+                return;
+            }
+
+            PercentFinished = done;
+            WriteRewritten(shown.ToString() + "%", done);
         }
 
         static void WriteRewritten(string text, bool done)

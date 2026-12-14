@@ -7,7 +7,7 @@ Local developer note for `StatusMessageType` and where each value goes.
 | Type | Meaning |
 | --- | --- |
 | `ERROR` | Failures that must surface |
-| `PROGRESS` | Long-op start, percent, outcome. A checksum-match skip on a diff read or diff write is `PROGRESS`, so the default CLI shows it. A tester-timeout idle is `Waiting N s of M.` on one stderr line. A five-baud address reports `Slow init N%.` on the CLI percent line and the GUI bar. The first address of a KWP1281 double wake does not. |
+| `PROGRESS` | Long-op start, percent, outcome. A checksum-match skip on a diff read or diff write is `PROGRESS`, so the default CLI shows it. A tester-timeout idle is `Waiting Ns.` on one stderr line and in the status pane. The GUI bar uses that sample's percent. A five-baud address is `Address byte N%` on one stderr line until `Address byte sent.` The GUI bar uses the same percent, and the status pane does not list those ticks. The first address of a KWP1281 double wake does not. |
 | `USER` | Status-pane narrative |
 | `LOG` | Diagnostic detail for the log file |
 | `DEV` / `DEV_USER` | Debug-build detail |
