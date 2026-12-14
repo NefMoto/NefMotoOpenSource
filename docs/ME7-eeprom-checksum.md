@@ -29,8 +29,6 @@ The chip is 2048 bytes, a 16-bit address, chip select P6.3. A type 0 read lines 
 
 On a `95160`, a blank page is not a failure, and page 31 uses bit 6 clear.
 
-One image's descriptor table has 128 slots. The highest page is 54, which ends at byte 879.
-
 A type 1 read of a 16-bit chip is not a chip image.
 
 ## Edits
