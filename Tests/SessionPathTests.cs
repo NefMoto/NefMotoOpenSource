@@ -255,9 +255,48 @@ namespace NefMotoOpenSource.Tests
             Assert.Null(KwpFullWrite.OtpFullWriteRefusal(false, false));
         }
 
+        [Fact]
+        public void Refused_1A_87_does_not_open_the_me7_info_read()
+        {
+            byte refusal = (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat;
+            Assert.False(KwpInfoIdent.UseMe7Read(true, refusal));
+            Assert.True(KwpInfoIdent.ReadCalibrationIdent(true, refusal));
+            Assert.True(KwpInfoIdent.UseMe7Read(true, null));
+            Assert.False(KwpInfoIdent.UseMe7Read(false, null));
+            Assert.False(KwpInfoIdent.ReadCalibrationIdent(false, null));
+        }
+
+        [Fact]
+        public void Ident_line_drops_a_trailing_letter()
+        {
+            byte[] software = { 0x95, 0x31, 0x30, 0x33, 0x37, 0x33, 0x35, 0x37, 0x34, 0x39, 0x36 };
+            byte[] part = { 0x9B, 0x38, 0x44, 0x30, 0x39, 0x30, 0x37, 0x35, 0x35, 0x38, 0x4D, 0x20, 0x20, 0x20, 0x44, 0x30, 0x31, 0x6B, 0x18 };
+            Assert.Equal("1037357496", IdentText(software));
+            Assert.Equal("8D0907558M   D01", IdentText(part));
+            Assert.Equal(
+                "0x95, System Supplier ECU Software Version Number: 1037357496",
+                KWP2000IdentificationInfo.FormatLine(0x95, IdentText(software)));
+            Assert.Equal(
+                "0x9B, Calibration Identifier: 8D0907558M   D01",
+                KWP2000IdentificationInfo.FormatLine(0x9B, IdentText(part)));
+            Assert.Equal(new byte[] { 0x91, 0x92, 0x93, 0x94, 0x95, 0x9B, 0x9C, 0x9D }, KwpInfoIdent.AfterPartRefusal);
+            Assert.Equal("1268301215 (BCD)", KWP2000IdentificationInfo.IdentValue(0x92, new byte[] { 0x12, 0x68, 0x30, 0x12, 0x15 }));
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationInfo.IdentValue(0x94, new byte[] { 0x10, 0x37, 0x35, 0x81, 0x34 }));
+            Assert.Equal("12 6A 30", KWP2000IdentificationInfo.IdentValue(0x92, new byte[] { 0x12, 0x6A, 0x30 }));
+            Assert.Equal("0261204258", KWP2000IdentificationInfo.IdentValue(0x93, new byte[] { 0x30, 0x32, 0x36, 0x31, 0x32, 0x30, 0x34, 0x32, 0x35, 0x38, 0x00 }));
+            Assert.Equal("D02", KWP2000IdentificationInfo.IdentValue(0x9D, new byte[] { 0x20, 0x44, 0x30, 0x32 }));
+        }
+
         static MemoryLayout Layout256()
         {
             return new MemoryLayout(0x800000, 256, new List<uint> { 256 });
+        }
+
+        static string IdentText(byte[] data)
+        {
+            byte[] tail = new byte[data.Length - 1];
+            Buffer.BlockCopy(data, 1, tail, 0, tail.Length);
+            return KWP2000IdentificationInfo.IdentValue(data[0], tail);
         }
 
         sealed class WakeFixture : KWP2000Interface
