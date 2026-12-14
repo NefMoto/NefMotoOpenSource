@@ -1166,6 +1166,16 @@ namespace Ecuflash
                     return 1;
                 }
 
+                string[] summary = Me7Eeprom95040Fields.HasSummary(part)
+                    ? Me7Eeprom95040Fields.FormatSummary(data)
+                    : ((part == "24C02") || KWP1281CalibrationRead.IsImage(data))
+                        ? KWP1281CalibrationRead.SummaryLines(data)
+                        : new string[0];
+                foreach (string line in summary)
+                {
+                    Progress(line);
+                }
+
                 string suspect = Me7Eeprom95040Checksum.ReadSuspectWarning(part, data);
                 if (suspect != null)
                 {
@@ -1694,7 +1704,10 @@ namespace Ecuflash
                 return 1;
             }
 
-            Progress(KWP1281CalibrationRead.Describe(operation.Eeprom));
+            foreach (string line in KWP1281CalibrationRead.SummaryLines(operation.Eeprom))
+            {
+                Progress(line);
+            }
             return SaveRead(
                 new MemoryImage(operation.Eeprom, 0),
                 request.OutputPath!,

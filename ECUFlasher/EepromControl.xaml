@@ -111,6 +111,12 @@ Contact by Email: nyet@nyet.org
                 <DataTrigger Binding="{Binding Kind}" Value="Lockout">
                     <Setter Property="Background" Value="{StaticResource EepromLockoutBrush}"/>
                 </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="Software">
+                    <Setter Property="Background" Value="{StaticResource EepromToolIdBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="EcuPn">
+                    <Setter Property="Background" Value="{StaticResource EepromEcuPnBrush}"/>
+                </DataTrigger>
                 <DataTrigger Binding="{Binding Kind}" Value="ChecksumOk">
                     <Setter Property="Background" Value="Transparent"/>
                     <Setter Property="Foreground" Value="#69F0AE"/>
@@ -148,6 +154,10 @@ Contact by Email: nyet@nyet.org
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Kind}" Value="EcuPn">
                     <Setter Property="Background" Value="{StaticResource EepromEcuPnBrush}"/>
+                    <Setter Property="Foreground" Value="Black"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="Software">
+                    <Setter Property="Background" Value="{StaticResource EepromToolIdBrush}"/>
                     <Setter Property="Foreground" Value="Black"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Kind}" Value="ToolId">

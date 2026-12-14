@@ -783,6 +783,11 @@ namespace ECUFlasher
                 reasonsDisabled.Add("Image is missing page(s) " + string.Join(", ", mMissingPages) + " from the KWP read. Read the chip in bootmode to write it");
                 result = false;
             }
+            else if (KWP1281CalibrationRead.IsImage(mDisplayedImage))
+            {
+                reasonsDisabled.Add("A 24C02 image is not written from this screen");
+                result = false;
+            }
             else if (SelectedPart == null || mDisplayedImage.Length != SelectedPart.Size)
             {
                 reasonsDisabled.Add("EEPROM image size does not match the selected part");
@@ -825,6 +830,15 @@ namespace ECUFlasher
             if (settings == null)
             {
                 App.DisplayStatusMessage("No EEPROM device selected.", StatusMessageType.USER);
+                return;
+            }
+
+            if (KWP1281CalibrationRead.IsImage(image))
+            {
+                string note = (image.Length == settings.Size)
+                    ? ""
+                    : " The boot-mode preset was not changed.";
+                ShowImage(image, "Opened 24C02, 256 bytes: " + dialog.FileName + "." + note);
                 return;
             }
 
@@ -1028,7 +1042,10 @@ namespace ECUFlasher
                     return;
                 }
 
-                ShowImage(readOp.Eeprom, null);
+                string caption = KWP1281CalibrationRead.IsImage(readOp.Eeprom)
+                    ? "24C02, 256 bytes."
+                    : null;
+                ShowImage(readOp.Eeprom, caption);
                 FinishBootmodeEepromUi(true, "Reading 24C02 succeeded in: " + FormatOperationElapsed(operation.OperationElapsedTime) + ".");
             }), null);
         }
@@ -1236,6 +1253,12 @@ namespace ECUFlasher
                 return;
             }
 
+            if (KWP1281CalibrationRead.IsImage(mDisplayedImage))
+            {
+                Show24C02(mDisplayedImage);
+                return;
+            }
+
             if (HasPageChecksum(mDisplayedImage))
             {
                 ushort[] imageTable = CurrentImageTable();
@@ -1290,6 +1313,120 @@ namespace ECUFlasher
 
             ShowEmptyLegend();
             AddPlainRows(mDisplayedImage);
+        }
+
+        private void Show24C02(byte[] image)
+        {
+            bool checksumsOk = KWP1281CalibrationRead.ChecksumsOk(image);
+            Legend.Clear();
+            Legend.Add(Item("ImmoStatus", KWP1281CalibrationRead.ImmoValue(image), "Immo"));
+            Legend.Add(Item("Software", KWP1281CalibrationRead.SoftwareValue(image), "Software"));
+            Legend.Add(Item("EcuPn", KWP1281CalibrationRead.PartValue(image), "Part"));
+            Legend.Add(Item(checksumsOk ? "ChecksumOk" : "ChecksumBad", checksumsOk ? "ok" : "not ok", "Checksum"));
+            var rows = new List<EepromPageRow>();
+            int pageSize = Me7Eeprom95040Checksum.PageSize;
+            for (int offset = 0; offset < image.Length; offset += pageSize)
+            {
+                int count = Math.Min(pageSize, image.Length - offset);
+                rows.Add(Build24C02Row(image, offset, count));
+            }
+
+            ReplacePages(rows);
+        }
+
+        private static EepromPageRow Build24C02Row(byte[] image, int offset, int count)
+        {
+            var cells = new List<EepromByteCell>(count);
+            var ascii = new List<EepromAsciiChar>(count);
+            for (int index = 0; index < count; index++)
+            {
+                int address = offset + index;
+                byte value = image[address];
+                bool printable = value >= 32 && value <= 126;
+                KWP1281CalibrationRead.Role role = KWP1281CalibrationRead.RoleAt(address);
+                cells.Add(new EepromByteCell
+                {
+                    Hex = value.ToString("X2"),
+                    Kind = ByteKind(image, address, role),
+                    ToolTip = ByteTip(image, address, role)
+                });
+                ascii.Add(new EepromAsciiChar
+                {
+                    Text = printable ? ((char)value).ToString() : ".",
+                    Kind = AsciiKind(role),
+                    ToolTip = AsciiTip(role, address)
+                });
+            }
+
+            return new EepromPageRow
+            {
+                Offset = "0x" + offset.ToString("X3"),
+                Ascii = ascii,
+                Cells = cells
+            };
+        }
+
+        private static string ByteKind(byte[] image, int address, KWP1281CalibrationRead.Role role)
+        {
+            if (role == KWP1281CalibrationRead.Role.Immo)
+            {
+                return "ImmoStatus";
+            }
+
+            if (role == KWP1281CalibrationRead.Role.Checksum)
+            {
+                int record = address - (address % KWP1281CalibrationRead.RecordSize);
+                return KWP1281CalibrationRead.RecordOk(image, record) ? "ChecksumOk" : "ChecksumBad";
+            }
+
+            return "Plain";
+        }
+
+        private static string ByteTip(byte[] image, int address, KWP1281CalibrationRead.Role role)
+        {
+            if (role == KWP1281CalibrationRead.Role.Immo)
+            {
+                return "Immo status at 0x" + address.ToString("X3") + ". 0xA0 enabled, 0x50 disabled, 0xF0 none, otherwise unk";
+            }
+
+            if (role == KWP1281CalibrationRead.Role.Checksum)
+            {
+                int record = address - (address % KWP1281CalibrationRead.RecordSize);
+                string state = KWP1281CalibrationRead.RecordOk(image, record) ? "OK" : "bad";
+                return "Record checksum " + state;
+            }
+
+            return "0x" + address.ToString("X3");
+        }
+
+        private static string AsciiKind(KWP1281CalibrationRead.Role role)
+        {
+            if (role == KWP1281CalibrationRead.Role.Software)
+            {
+                return "Software";
+            }
+
+            if (role == KWP1281CalibrationRead.Role.Part)
+            {
+                return "EcuPn";
+            }
+
+            return "Plain";
+        }
+
+        private static string AsciiTip(KWP1281CalibrationRead.Role role, int address)
+        {
+            if (role == KWP1281CalibrationRead.Role.Software)
+            {
+                return "Software";
+            }
+
+            if (role == KWP1281CalibrationRead.Role.Part)
+            {
+                return "Part number";
+            }
+
+            return "0x" + address.ToString("X3");
         }
 
         private void ShowEmptyLegend()

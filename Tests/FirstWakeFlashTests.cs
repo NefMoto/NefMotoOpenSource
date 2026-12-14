@@ -297,7 +297,7 @@ namespace NefMotoOpenSource.Tests
             byte[] eeprom = KWP1281CalibrationRead.CopyEeprom(window);
             Assert.Equal(0x12, eeprom[0]);
             Assert.Equal(0xFF, eeprom[KWP1281CalibrationRead.ImmoOffset]);
-            Assert.Contains("unrecognized", KWP1281CalibrationRead.Describe(eeprom));
+            Assert.Contains("unk", KWP1281CalibrationRead.Describe(eeprom));
         }
 
         [Fact]
@@ -305,6 +305,82 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Null(KWP1281CalibrationRead.CopyEeprom(new byte[] { 0x12, 0x68, 0x30 }));
             Assert.Contains("not found", KWP1281CalibrationRead.Describe(null));
+        }
+
+        [Fact]
+        public void Eeprom_summary_names_immo_software_and_part()
+        {
+            byte[] image = Sample24C02(KWP1281CalibrationRead.ImmoEnabled, KWP1281CalibrationRead.ImmoEnabled);
+            string[] lines = KWP1281CalibrationRead.SummaryLines(image);
+            Assert.Equal("Immo enabled.", lines[0]);
+            Assert.Equal("Software D01.", lines[1]);
+            Assert.Equal("Part 8D0907558M.", lines[2]);
+            Assert.Equal("24C02 record checksums OK.", lines[3]);
+            Assert.Equal(KWP1281CalibrationRead.Role.Immo, KWP1281CalibrationRead.RoleAt(0x0C));
+            Assert.Equal(KWP1281CalibrationRead.Role.Immo, KWP1281CalibrationRead.RoleAt(0x6C));
+            Assert.Equal(KWP1281CalibrationRead.Role.Software, KWP1281CalibrationRead.RoleAt(0x18));
+            Assert.Equal(KWP1281CalibrationRead.Role.Part, KWP1281CalibrationRead.RoleAt(0xB0));
+            Assert.Equal(KWP1281CalibrationRead.Role.Checksum, KWP1281CalibrationRead.RoleAt(0x0E));
+            Assert.Equal(KWP1281CalibrationRead.Role.None, KWP1281CalibrationRead.RoleAt(0xC0));
+        }
+
+        [Fact]
+        public void Eeprom_summary_names_disabled_and_unpaired_immo()
+        {
+            byte[] disabled = Sample24C02(KWP1281CalibrationRead.ImmoDisabled, KWP1281CalibrationRead.ImmoDisabled);
+            Assert.Equal("Immo disabled.", KWP1281CalibrationRead.SummaryLines(disabled)[0]);
+
+            byte[] other = Sample24C02(KWP1281CalibrationRead.ImmoNone, KWP1281CalibrationRead.ImmoNone);
+            Assert.Equal("Immo none.", KWP1281CalibrationRead.SummaryLines(other)[0]);
+
+            byte[] mixed = Sample24C02(KWP1281CalibrationRead.ImmoEnabled, KWP1281CalibrationRead.ImmoNone);
+            Assert.Equal("Immo enabled / none.", KWP1281CalibrationRead.SummaryLines(mixed)[0]);
+        }
+
+        [Fact]
+        public void Eeprom_summary_reports_a_bad_record_checksum()
+        {
+            byte[] image = Sample24C02(KWP1281CalibrationRead.ImmoEnabled, KWP1281CalibrationRead.ImmoEnabled);
+            image[0x04] ^= 0x01;
+            Assert.Equal("24C02 record checksums not OK.", KWP1281CalibrationRead.SummaryLines(image)[3]);
+            Assert.Contains("not found", KWP1281CalibrationRead.SummaryLines(null)[0]);
+        }
+
+        private static byte[] Sample24C02(byte immo, byte immoCopy)
+        {
+            var image = new byte[KWP1281CalibrationRead.EepromSize];
+            for (int copy = 0; copy < 2; copy++)
+            {
+                int at = copy * KWP1281CalibrationRead.CopyStride;
+                image[at] = 0x12;
+                image[at + 1] = 0x68;
+                image[at + 2] = 0x30;
+                image[at + 3] = 0x12;
+                image[at + KWP1281CalibrationRead.ImmoOffset] = (copy == 0) ? immo : immoCopy;
+                byte[] software = System.Text.Encoding.ASCII.GetBytes(" D01");
+                Buffer.BlockCopy(software, 0, image, at + KWP1281CalibrationRead.SoftwareOffset, software.Length);
+                byte[] part = System.Text.Encoding.ASCII.GetBytes("8D0907558M  ");
+                Buffer.BlockCopy(part, 0, image, at + KWP1281CalibrationRead.PartOffset, part.Length);
+                for (int record = 0; record < KWP1281CalibrationRead.RecordsPerCopy; record++)
+                {
+                    SealRecord(image, at + (record * KWP1281CalibrationRead.RecordSize));
+                }
+            }
+
+            return image;
+        }
+
+        private static void SealRecord(byte[] image, int offset)
+        {
+            int sum = 0;
+            for (int i = 0; i < 14; i++)
+            {
+                sum += image[offset + i];
+            }
+
+            image[offset + 14] = (byte)((0xFF - (sum & 0xFF)) & 0xFF);
+            sum += image[offset + 14];
+            image[offset + 15] = (byte)((0xFF - ((sum >> 8) & 0xFF)) & 0xFF);
         }
 
         [Fact]
