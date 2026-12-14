@@ -662,54 +662,25 @@ namespace Ecuflash
             if (KwpInfoIdent.UseMe7Read(part.Answered, part.NegativeCode))
             {
                 Log(1, "1A 87 answered. Reading the ME7 idents.");
-                return ReadMe7Info(request, kwp, terminated);
             }
-
-            if (!KwpInfoIdent.ReadCalibrationIdent(part.Answered, part.NegativeCode))
+            else if (KwpInfoIdent.ReadCalibrationIdent(part.Answered, part.NegativeCode))
+            {
+                Progress("1A 87 was refused with 7F 1A 12. The session stays open.");
+            }
+            else
             {
                 Error("1A 87 was not answered. The session was not opened again.");
                 return 1;
             }
 
-            Progress("1A 87 was refused with 7F 1A 12. The session stays open.");
-            var info = new KWP2000IdentificationInfo();
-            foreach (byte option in KwpInfoIdent.AfterPartRefusal)
-            {
-                if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
-                {
-                    return 1;
-                }
-
-                if (!ReadIdent(kwp, terminated, (KWP2000IdentificationOption)option, out OneIdentOperation ident))
-                {
-                    if (option == (byte)KWP2000IdentificationOption.calibrationDate)
-                    {
-                        Error("1A 9B was not answered. The session was not opened again.");
-                        return 1;
-                    }
-
-                    Progress("1A " + option.ToString("X2") + " was not answered. One send. The session was not opened again.");
-                    continue;
-                }
-
-                info.IdentOptionData[option] = ident.Data;
-            }
-
-            return PrintKwpInfo(info, request.OutputPath);
+            return ReadMe7Info(request, kwp, terminated);
         }
 
-        static OneIdentOperation SendIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option, int statusLevel = 0)
+        static OneIdentOperation SendIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option)
         {
             var ident = new OneIdentOperation(kwp, (byte)option);
-            WaitForOperation(ident, "Reading 1A " + ((byte)option).ToString("X2") + ". One send.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: statusLevel);
+            WaitForOperation(ident, "Reading 1A " + ((byte)option).ToString("X2") + ". One send.", () => ReleaseKwp(kwp, terminated), showPercent: false);
             return ident;
-        }
-
-        static bool ReadIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option, out OneIdentOperation ident)
-        {
-            ident = SendIdent(kwp, terminated, option, 1);
-            return (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
-                && ident.Answered && !ident.NegativeCode.HasValue && (ident.Data != null);
         }
 
         static int ReadMe7Info(Request request, KWP2000Interface kwp, ManualResetEvent terminated)

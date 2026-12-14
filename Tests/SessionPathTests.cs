@@ -290,6 +290,51 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal("D02", KWP2000IdentificationInfo.IdentValue(0x9D, new byte[] { 0x20, 0x44, 0x30, 0x32 }));
         }
 
+        [Fact]
+        public void One_scaling_field_uses_the_ident_text()
+        {
+            byte[] software = { 0x10, 0x37, 0x35, 0x81, 0x34 };
+            byte[] installed = { 0x20, 0x44, 0x30, 0x32 };
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x94, 0x95 }, software));
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x94, 0x45 }, software));
+            Assert.Equal("D02", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x9D, 0x44 }, installed));
+        }
+
+        [Fact]
+        public void Scaling_table_read_appends_flash_status()
+        {
+            var omitted = new KWP2000ScalingTable();
+            omitted.ScalingTableData = ScalingRecords(0x91, 0x92, 0x93, 0x94, 0x9D, 0x9E);
+            Assert.Equal(new byte[] { 0x91, 0x92, 0x93, 0x94, 0x9D, 0x9E, 0x9C }, omitted.OptionsToRead());
+
+            var present = new KWP2000ScalingTable();
+            present.ScalingTableData = ScalingRecords(0x92, 0x94, 0x97, 0x91, 0x9B, 0x9C);
+            Assert.Equal(new byte[] { 0x92, 0x94, 0x97, 0x91, 0x9B, 0x9C }, present.OptionsToRead());
+        }
+
+        [Fact]
+        public void Flash_status_without_a_scaling_record_stays_text()
+        {
+            byte[] status = { 0x00, 0x15, 0xBA, 0x00 };
+            var info = new KWP2000IdentificationInfo();
+            info.IdentOptionData[0x9C] = status;
+            Assert.True(info.GetIdentificationOptionValue(0x9C, out KWP2000IdentificationOptionValue value));
+            Assert.Null(value.ScalingData);
+            Assert.Equal(KWP2000FlashStatus.Format(status), value.ToString());
+        }
+
+        static byte[] ScalingRecords(params byte[] options)
+        {
+            var data = new byte[options.Length * 2];
+            for (int i = 0; i < options.Length; i++)
+            {
+                data[i * 2] = 0x02;
+                data[(i * 2) + 1] = options[i];
+            }
+
+            return data;
+        }
+
         static MemoryLayout Layout256()
         {
             return new MemoryLayout(0x800000, 256, new List<uint> { 256 });
