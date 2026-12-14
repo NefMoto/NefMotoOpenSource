@@ -166,10 +166,22 @@ namespace Ecuflash
                 request.M38M59FileLength = image.Length;
             }
 
+            if (request.Kwp && request.Diff && !request.Read && M38M59.Matches(image))
+            {
+                Error("Diff write does not apply to an M3/M5 file. Nothing was sent.");
+                return 1;
+            }
+
             MemoryLayout? layout = null;
             bool m38m59 = request.Kwp && !request.Read && !request.Diff && !request.Cal && !request.HeldEeprom
                 && M38M59.Matches(image);
             request.M38M59File = m38m59;
+            if (m38m59 && request.Slow)
+            {
+                Error("An M3/M5 write fast-inits 0x11. --slow does not apply. Pass --baud 10400 for session 10400.");
+                return 1;
+            }
+
             if (request.Kwp && !m38m59 && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
             {
                 if (!TryLoadKwpLayout(request, image, out layout))
@@ -211,10 +223,11 @@ namespace Ecuflash
                 return 2;
             }
 
-            Progress("Fast init 0x11. The speed byte is sent before the key. Erase follows an accepted byte.");
+            uint selected = request.HasBaud ? request.Baud : 0;
+            Progress("Fast init 0x11. " + FirstWakeFlashCodec.SessionText(selected) + ".");
             foreach (DeviceInfo candidate in OpenCandidates(device))
             {
-                int status = M38M59Once(candidate, image, request.Slow, out bool opened);
+                int status = M38M59Once(candidate, image, FirstWakeFlashCodec.ProgrammingBaud(selected), out bool opened);
                 if (opened)
                 {
                     return status;
@@ -225,7 +238,7 @@ namespace Ecuflash
             return 1;
         }
 
-        static int M38M59Once(DeviceInfo device, byte[] image, bool slowSpeed, out bool opened)
+        static int M38M59Once(DeviceInfo device, byte[] image, uint baud, out bool opened)
         {
             opened = false;
             Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
@@ -274,7 +287,6 @@ namespace Ecuflash
                 return 1;
             }
 
-            uint baud = slowSpeed ? (uint)KWP2000BaudRates.BAUD_10400 : FirstWakeFlashCodec.DefaultProgrammingBaud;
             var operation = new FirstWakeFlashOperation(kwp, image, baud);
             bool success = WaitForOperation(operation, "Writing ECU flash memory.", () => ReleaseKwp(kwp, terminated));
             if (!string.IsNullOrEmpty(operation.ResultText))
@@ -2098,10 +2110,8 @@ namespace Ecuflash
             if (request.M38M59File)
             {
                 uint last = (request.M38M59FileLength == 0) ? 0 : (uint)request.M38M59FileLength - 1;
-                lines.Add("Fast init is 0x11. The speed byte is " + (request.Slow ? "0x14." : "0x50.") + " It is sent before the key.");
-                lines.Add(request.Slow
-                    ? "The session is 10400. 10 85 14 is accepted. The erase after that session is ignored. The file is not written."
-                    : "This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes. The session is 38400.");
+                lines.Add("Fast init is 0x11. " + FirstWakeFlashCodec.SessionText(request.HasBaud ? request.Baud : 0) + ".");
+                lines.Add("This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes.");
                 lines.Add("Pin 43 is at +12 V.");
                 lines.Add("The engine is not running.");
             }
@@ -3343,9 +3353,9 @@ namespace Ecuflash
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
             Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
-            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits 0x11 only, sends 10 85 50 before the key, and erases. --slow selects 10 85 14. That erase is ignored. A layout is not required. Any other file stays the ME7 writer.");
+            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits 0x11 only, sends 10 85 50 before the key, and erases. --baud 10400 or 9600 selects 10 85 14. A layout is not required. Any other file stays the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
-            Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
+            Command(writer, "kwp write diff", "Write sectors that differ from FILE. An M3/M5 file is refused.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
             Command(writer, "bootmode read onchip", "Read on-chip flash to LOW and HIGH. The length follows IDMEM.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
@@ -3359,8 +3369,8 @@ namespace Ecuflash
             Option(writer, "-d, --debug", "print TRACE protocol detail on stderr");
             Option(writer, "--layout [NAME]", "layout basename or 1m, 512k, 256k; no NAME lists them");
             Option(writer, "--usb N", "device index from usb; the first free device is used if omitted");
-            Option(writer, "--baud RATE", "KWP session baud, or the boot-mode baud");
-            Option(writer, "--slow", "KWP slow init; fast init is the default");
+            Option(writer, "--baud RATE", "KWP session baud, the boot-mode baud, or the M3/M5 speed byte");
+            Option(writer, "--slow", "KWP slow init; fast init is the default. An M3/M5 write does not use it");
             Option(writer, "--no-verify", "match clearing Verify Read or Verify Write");
             Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part. No flag reads the chip and chooses. A flag forces that part: 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
@@ -3374,6 +3384,7 @@ namespace Ecuflash
             writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip.");
             writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
             writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
+            writer.WriteLine("An M3/M5 kwp write full uses that same rule. No --baud is 38400. --slow does not apply.");
             writer.WriteLine("Other KWP commands default to 124800, the highest listed rate that does not exceed --baud.");
             writer.WriteLine("KWP baud list: 124800, 52800, 38400, 10400, 9600. Boot mode defaults to 57600.");
         }

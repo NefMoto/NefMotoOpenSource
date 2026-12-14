@@ -167,6 +167,8 @@ namespace NefMotoOpenSource.Tests
         public void ProgrammingBaud_is_10400_or_38400(uint selected, uint expected)
         {
             Assert.Equal(expected, FirstWakeFlashCodec.ProgrammingBaud(selected));
+            string text = FirstWakeFlashCodec.SessionText(selected);
+            Assert.Contains(expected + " baud (0x", text);
         }
 
         [Fact]

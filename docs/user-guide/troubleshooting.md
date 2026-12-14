@@ -39,7 +39,7 @@ Switch the ECU supply off, then back on. Set pin 43 to +12 V before the supply c
 
 Leaving the ECU powered does not clear a failed write.
 
-A write that sends the key and then `10 85` does not write. The speed byte is silent. `10 85 14` before the key at 10400 is accepted, and the erase after that session is ignored. The write that finishes sends `10 85 50` before the key.
+A write that sends the key and then `10 85` does not write. The speed byte is silent. The write that finishes sends `10 85 50` at 38400, or `10 85 14` at 10400 with `--baud` 10400 or 9600, before the key. `--slow` does not select that speed.
 
 A fast init that answers `1A 95` and gets no reply to `1A 9B` is not a baud change. No speed byte was sent. MPPS can still identify with pin 43 at +12 V and can recover that silence. The mechanism is unknown. The ident lines are in [M5.9.2](../M5.9.2.md).
 

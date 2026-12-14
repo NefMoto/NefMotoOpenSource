@@ -1134,6 +1134,11 @@ namespace ECUFlasher
                         _WriteEntireFlashCommand.AddWatchedProperty(App, "OperationInProgress");
                         _WriteEntireFlashCommand.AddWatchedProperty(this, "IsMemoryLayoutOK");
                         _WriteEntireFlashCommand.AddWatchedProperty(this, "FlashMemoryImage");
+                        var kwpRates = App.CommInterfaceViewModel as KWP2000Interface_ViewModel;
+                        if (kwpRates != null)
+                        {
+                            _WriteEntireFlashCommand.AddWatchedProperty(kwpRates, "DesiredBaudRate");
+                        }
                     }
 
                     _WriteEntireFlashCommand.CanExecuteMethod = CanExecuteWriteEntireFlashCommand;
@@ -1209,9 +1214,8 @@ namespace ECUFlasher
 
             string body = "Pin 43 is at +12 V.\n"
                 + "The open session closes without 0x82.\n"
-                + "Fast init is 0x11. The speed byte 0x50 is sent before the key.\n"
+                + "Fast init is 0x11. " + FirstWakeFlashCodec.SessionText(kwp.DesiredBaudRate) + ".\n"
                 + "This erases 0 through 0x" + (image.Length - 1).ToString("X") + " and writes " + image.Length + " bytes.\n"
-                + "The session is 38400.\n"
                 + "The engine is not running.";
             if (App.DisplayUserPrompt("Confirm Full Write ECU Flash Memory", body, UserPromptType.OK_CANCEL) != UserPromptResult.OK)
             {
@@ -1219,7 +1223,7 @@ namespace ECUFlasher
             }
 
             KWP2000Interface iface = kwp.KWP2000CommInterface;
-            App.DisplayStatusMessage("Fast init 0x11. One try. The speed byte is sent before the key.", StatusMessageType.PROGRESS);
+            App.DisplayStatusMessage("Fast init 0x11. " + FirstWakeFlashCodec.SessionText(kwp.DesiredBaudRate) + ".", StatusMessageType.PROGRESS);
             iface.ReleaseWithoutStopCommunication();
             // Held true across the wake so the connect ident does not send 10 81 first.
             App.OperationInProgress = true;
@@ -1321,7 +1325,7 @@ namespace ECUFlasher
                         return;
                     }
 
-                    var operation = new FirstWakeFlashOperation(view.KWP2000CommInterface, image, FirstWakeFlashCodec.DefaultProgrammingBaud);
+                    var operation = new FirstWakeFlashOperation(view.KWP2000CommInterface, image, FirstWakeFlashCodec.ProgrammingBaud(view.DesiredBaudRate));
                     StartFlashOperation(operation, OnWriteFlashCompleted, "Writing ECU flash memory.");
                 }));
                 return;
@@ -1435,6 +1439,7 @@ namespace ECUFlasher
                         _WriteDiffFlashCommand.WatchConnection(App);
                         _WriteDiffFlashCommand.AddWatchedProperty(App, "OperationInProgress");
                         _WriteDiffFlashCommand.AddWatchedProperty(this, "IsMemoryLayoutOK");
+                        _WriteDiffFlashCommand.AddWatchedProperty(this, "FlashMemoryImage");
                     }
 
                     _WriteDiffFlashCommand.CanExecuteMethod = CanExecuteWriteDiffFlashCommand;
@@ -1448,6 +1453,13 @@ namespace ECUFlasher
         private bool CanExecuteWriteDiffFlashCommand(List<string> reasonsDisabled)
         {
             if (RejectMe7Only(reasonsDisabled)) return false;
+
+            byte[] image = (FlashMemoryImage != null) ? FlashMemoryImage.RawData : null;
+            if (M38M59.Matches(image))
+            {
+                reasonsDisabled.Add("Diff write does not apply to an M3/M5 file.");
+                return false;
+            }
 
             return CanExecuteFlashConnection(reasonsDisabled, true);
         }
@@ -1523,7 +1535,7 @@ namespace ECUFlasher
             if (M38M59.Matches(image))
             {
                 WriteEntireFlashCommand.Name = "Full Write Flash";
-                WriteEntireFlashCommand.Description = "Fast init 0x11. Speed byte 0x50 before the key. Erase and write the loaded file.";
+                WriteEntireFlashCommand.Description = "Fast init 0x11. " + FirstWakeFlashCodec.SessionText(KwpViewModel()?.DesiredBaudRate ?? 0) + " Erase and write the loaded file.";
                 return CanExecuteFlashConnection(reasonsDisabled, false);
             }
 

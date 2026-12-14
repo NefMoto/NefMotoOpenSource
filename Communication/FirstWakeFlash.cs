@@ -104,6 +104,18 @@ namespace Communication
             return (uint)KWP2000BaudRates.BAUD_10400;
         }
 
+        // Quiet line for one speed byte and the baud it selects.
+        public static string SessionText(byte speed)
+        {
+            return BaudForSpeedByte(speed) + " baud (0x" + speed.ToString("X2") + ")";
+        }
+
+        public static string SessionText(uint selected)
+        {
+            uint baud = ProgrammingBaud(selected);
+            return SessionText((baud >= DefaultProgrammingBaud) ? FastSpeed : SlowSpeed);
+        }
+
         // One speed byte from ProgrammingBaud. 38400 is 0x50. 10400 is 0x14.
         public static byte[] SessionSpeeds(uint ceiling)
         {
@@ -1314,7 +1326,7 @@ namespace Communication
         private void SendSession()
         {
             byte speed = mSessionSpeeds[0];
-            DisplayStatusMessage("First wake flash baud tries: " + FirstWakeFlashCodec.BaudForSpeedByte(speed) + ".", StatusMessageType.USER);
+            DisplayStatusMessage(FirstWakeFlashCodec.SessionText(speed) + ".", StatusMessageType.PROGRESS);
             SendSession(speed);
         }
 
@@ -1509,7 +1521,7 @@ namespace Communication
                 }
                 else
                 {
-                    DisplayStatusMessage("First wake flash checksum matched.", StatusMessageType.USER);
+                    DisplayStatusMessage("Checksum matched. " + FirstWakeFlashCodec.SessionText(mSessionSpeed) + ".", StatusMessageType.PROGRESS);
                     ActionCompleted(true);
                 }
 
