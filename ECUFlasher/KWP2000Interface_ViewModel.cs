@@ -120,11 +120,6 @@ namespace ECUFlasher
         {
             operation.CompletedOperationEvent -= ConnectIdentReadCompleted;
 
-            if (IsFirstWakeKWP2000())
-            {
-                KWP2000CommInterface.DisplayStatusMessage("OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.", StatusMessageType.USER);
-            }
-
             FinishConnectOperation(operation, success ? null : "ECU identification read on connect did not finish.", StatusMessageType.LOG);
         }
 

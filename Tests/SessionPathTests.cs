@@ -96,9 +96,9 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Fast_init_refused_standard_session_is_the_programming_wake()
+        public void Fast_init_refused_standard_session_stays_the_me7_writer()
         {
-            Assert.True(Wake(false, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
+            Assert.False(Wake(false, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
         }
 
         [Fact]
@@ -221,12 +221,12 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Refused_standard_session_selects_the_otp_writer()
+        public void Refused_standard_session_stays_the_me7_writer()
         {
             var kwp = new WakeFixture();
             kwp.Arm((byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
             Operation operation = KwpFullWrite.Create(kwp, new byte[256], 0, new uint[] { 10400 }, Layout256(), false, true, null);
-            Assert.IsType<FirstWakeFlashOperation>(operation);
+            Assert.IsType<WriteExternalFlashOperation>(operation);
         }
 
         [Fact]
@@ -248,11 +248,14 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Otp_full_write_refuses_read_and_diff()
+        public void File_ident_selects_the_m3_m5_writer()
         {
-            Assert.Equal("kwp read full does not read this session.", KwpFullWrite.OtpFullWriteRefusal(true, false));
-            Assert.Equal("This session writes the whole file. --diff is not used.", KwpFullWrite.OtpFullWriteRefusal(false, true));
-            Assert.Null(KwpFullWrite.OtpFullWriteRefusal(false, false));
+            Assert.True(M38M59.Matches(IdentFile("/1/M5.9")));
+            Assert.True(M38M59.Matches(IdentFile("/1/M3.8")));
+            Assert.False(M38M59.Matches(IdentFile("/1/ME7.1.1")));
+            Assert.False(M38M59.Matches(IdentFile("8D0907557P")));
+            Assert.False(M38M59.Matches(new byte[0x10000]));
+            Assert.False(M38M59.Matches(null));
         }
 
         [Fact]
@@ -297,6 +300,14 @@ namespace NefMotoOpenSource.Tests
             byte[] tail = new byte[data.Length - 1];
             Buffer.BlockCopy(data, 1, tail, 0, tail.Length);
             return KWP2000IdentificationInfo.IdentValue(data[0], tail);
+        }
+
+        static byte[] IdentFile(string text)
+        {
+            var image = new byte[0x40000];
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(text);
+            Buffer.BlockCopy(bytes, 0, image, 0xBF06, bytes.Length);
+            return image;
         }
 
         sealed class WakeFixture : KWP2000Interface

@@ -467,6 +467,23 @@ namespace Communication
             return success;
         }
 
+        // Close the open session without 0x82 and without a stop-session.
+        // The send thread exits, and a later connect can open the device again.
+        public void ReleaseWithoutStopCommunication()
+        {
+            mNumConnectionAttemptsRemaining = 0;
+            if ((ConnectionStatus != ConnectionStatusType.Disconnected)
+                && (ConnectionStatus != ConnectionStatusType.CommunicationTerminated))
+            {
+                ConnectionStatus = ConnectionStatusType.Disconnected;
+            }
+
+            if ((mSendReceiveThread != null) && mSendReceiveThread.IsAlive)
+            {
+                mSendReceiveThread.Join(5000);
+            }
+        }
+
         public void DisconnectFromECU()
         {
             if (ConnectionStatus == ConnectionStatusType.Connected)
@@ -927,45 +944,15 @@ namespace Communication
             return !IsFirstWakeKWP2000() && !IsHeldKWP1281Session;
         }
 
-        // Programming wake only when this connect refused one standard session with 7F 10 12.
+        // A KWP connect does not select the speed-byte writer. 7F 10 12 stays a session refusal.
         public bool IsFirstWakeKWP2000()
         {
-            return SelectsProgrammingWake(Kwp1281ConnectInfo != null, CommunicationKeyByte1, CommunicationKeyByte2, CommunicationAddress, mStandardSessionCode);
+            return false;
         }
 
-        // sessionCode is null when 10 81 got no reply, 0 when it was accepted, otherwise the negative response code.
         public static bool SelectsProgrammingWake(bool hadKwp1281, byte keyByte1, byte keyByte2, byte address, byte? sessionCode)
         {
-            return !hadKwp1281
-                && (keyByte1 == 0x6F)
-                && (keyByte2 == KWP_2000_PROTOCOL_KEY_BYTE_2)
-                && ((address == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS)
-                    || (address == DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS))
-                && (sessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
-        }
-
-        // 7F 10 12 to the one 10 81 is the OTP choice.
-        bool OtpStandardSessionReply(byte service, byte responseCode)
-        {
-            if ((service != (byte)KWP2000ServiceID.StartDiagnosticSession)
-                || !SelectsProgrammingWake(Kwp1281ConnectInfo != null, CommunicationKeyByte1, CommunicationKeyByte2, CommunicationAddress, responseCode))
-            {
-                return false;
-            }
-
-            lock (mMessagesPendingSend)
-            {
-                if (mMessagesPendingSend.Count == 0)
-                {
-                    return false;
-                }
-
-                KWP2000Message request = mMessagesPendingSend.Peek();
-                return (request.mServiceID == (byte)KWP2000ServiceID.StartDiagnosticSession)
-                    && (request.mData != null)
-                    && (request.mData.Length >= 1)
-                    && (request.mData[0] == (byte)KWP2000DiagnosticSessionType.StandardSession);
-            }
+            return false;
         }
 
         internal void NoteStandardSession(byte? sessionCode)
@@ -5296,16 +5283,9 @@ connectEndTime = connectStartTime + connectTime + 3;
                                         bool inProgress = (responseCode == (byte)KWP2000ResponseCode.RoutineNotCompleteOrServiceInProgress)
                                             || (responseCode == (byte)KWP2000ResponseCode.RequestCorrectlyReceived_ResponsePending)
                                             || (responseCode == (byte)KWP2000ResponseCode.Busy_RepeastRequest);
-                                        if (OtpStandardSessionReply(message.mData[0], responseCode))
-                                        {
-                                            DisplayStatusMessage("10 81 was refused with 7F 10 12. The session stays open.", StatusMessageType.USER);
-                                        }
-                                        else
-                                        {
-                                            DisplayStatusMessage("Received negative response for service ID: " + GetServiceIDString(message.mData[0])
-                                                + ", with response code: " + GetResponseCodeString(responseCode),
-                                                inProgress ? StatusMessageType.TRACE : StatusMessageType.LOG);
-                                        }
+                                        DisplayStatusMessage("Received negative response for service ID: " + GetServiceIDString(message.mData[0])
+                                            + ", with response code: " + GetResponseCodeString(responseCode),
+                                            inProgress ? StatusMessageType.TRACE : StatusMessageType.LOG);
 
                                         if (responseCode == (byte)KWP2000ResponseCode.RequestCorrectlyReceived_ResponsePending)
                                         {

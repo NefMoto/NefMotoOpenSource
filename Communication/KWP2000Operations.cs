@@ -4119,7 +4119,7 @@ namespace Communication
         readonly byte mOption;
     }
 
-    // The 10 81 reply chooses the writer. The key lives in that operation.
+    // ME7 full write for an open KWP session. An M3/M5 file is FirstWakeFlashOperation, started from the file ident.
     public static class KwpFullWrite
     {
         public static Operation ProbeIfNeeded(KWP2000Interface kwp)
@@ -4127,28 +4127,8 @@ namespace Communication
             return kwp.StandardSessionProbed ? null : new StandardSessionProbeOperation(kwp);
         }
 
-        public static string OtpFullWriteRefusal(bool read, bool diff)
-        {
-            if (read)
-            {
-                return "kwp read full does not read this session.";
-            }
-
-            if (diff)
-            {
-                return "This session writes the whole file. --diff is not used.";
-            }
-
-            return null;
-        }
-
         public static Operation Create(KWP2000Interface kwp, byte[] image, uint selectedBaud, IEnumerable<uint> me7BaudRates, MemoryLayout layout, bool diff, bool verify, SecurityAccessAction.SecurityAccessSettings security)
         {
-            if (kwp.IsFirstWakeKWP2000())
-            {
-                return new FirstWakeFlashOperation(kwp, image, selectedBaud);
-            }
-
             var settings = new WriteExternalFlashOperation.WriteExternalFlashSettings();
             settings.CheckIfWriteRequired = diff;
             settings.OnlyWriteNonMatchingSectors = diff;

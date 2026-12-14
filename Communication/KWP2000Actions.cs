@@ -488,14 +488,6 @@ namespace Communication
                                 giveUpAndTryToUseCurrentSession = true;
                             }
                         }
-                        //TODO: should we handle more error responses with different formats?
-                        else if (ProgrammingWakeRefusal(message))
-                        {
-                            // 7F 10 12 to the bare 10 81. Stop-session and a timing request have left this ECU silent.
-                            KWP2000CommInterface.NoteStandardSession(message.mData[1]);
-                            ActionCompleted(false);
-                            handled = true;
-                        }
                         else if ((message.mData[1] == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)//baud rate can cause this
                                 || (message.mData[1] == (byte)KWP2000ResponseCode.ConditionsNotCorrectOrRequestSequenceError)//not being able to exit programming mode can cause this
                                 || (message.mData[1] == (byte)KWP2000ResponseCode.RequestOutOfRange))//baud rate can cause this
@@ -670,19 +662,6 @@ namespace Communication
             //Debug.Assert(CalculateBaudRateFromByte(baudRateByte) == baudRate);
 
             return baudRateByte;
-        }
-
-        bool ProgrammingWakeRefusal(KWP2000Message message)
-        {
-            return (mMessageFormatState == MessageFormatState.NoBaudRate)
-                && (mSessionType == KWP2000DiagnosticSessionType.StandardSession)
-                && (message.mData[1] == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)
-                && KWP2000Interface.SelectsProgrammingWake(
-                    KWP2000CommInterface.Kwp1281ConnectInfo != null,
-                    KWP2000CommInterface.CommunicationKeyByte1,
-                    KWP2000CommInterface.CommunicationKeyByte2,
-                    KWP2000CommInterface.CommunicationAddress,
-                    message.mData[1]);
         }
 
         public enum MessageFormatState

@@ -35,9 +35,13 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 
 ## M5.9.2 write fails
 
-Switch the ECU supply off, then back on. Set pin 43 to +12 V before the supply comes back, leave the connection method on **Fast Init**, and run **Full Write** again. [M5.9.2](bootmode.md#m592)
+Switch the ECU supply off, then back on. Set pin 43 to +12 V before the supply comes back, and run **Full Write** again. The write fast-inits `0x11` only. An attempt spent on `0x10` is not answered. [M5.9.2](bootmode.md#m592)
 
 Leaving the ECU powered does not clear a failed write.
+
+A write that sends the key and then `10 85` does not write. The speed byte is silent. `10 85 14` before the key at 10400 is accepted, and the erase after that session is ignored. The write that finishes sends `10 85 50` before the key.
+
+A fast init that answers `1A 95` and gets no reply to `1A 9B` is not a baud change. No speed byte was sent. MPPS can still identify with pin 43 at +12 V and can recover that silence. The mechanism is unknown. The ident lines are in [M5.9.2](../M5.9.2.md).
 
 ## Connect works, programming or flash fails
 

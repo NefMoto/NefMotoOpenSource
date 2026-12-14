@@ -831,6 +831,27 @@ namespace Communication
                     return;
                 }
 
+                if ((mStep == Step.Ident) && !mProbe)
+                {
+                    // 1A 95 is the session check. 1A 9B and 1A 9C are not used for the key or the speed byte.
+                    if ((Idents[mIdent] == 0x95) && ((mIdentRetried & (1 << mIdent)) == 0))
+                    {
+                        mIdentRetried |= 1 << mIdent;
+                        mResumeIdent = true;
+                        DisplayStatusMessage("1A 0x95 got no reply. Fast init to 0x11 again. The speed byte has not been sent.", StatusMessageType.USER);
+                        mStep = Step.Wake;
+                        KWP2000CommInterface.RequestFirstWakeFlashWake(WakeFinished);
+                        return;
+                    }
+
+                    if (Idents[mIdent] != 0x95)
+                    {
+                        DisplayStatusMessage("1A 0x" + Idents[mIdent].ToString("X2") + " got no reply. Continuing. The speed byte has not been sent.", StatusMessageType.USER);
+                        AdvanceIdent();
+                        return;
+                    }
+                }
+
                 Fail("No reply during " + mStep + ".");
                 return;
             }
@@ -838,7 +859,12 @@ namespace Communication
             if (mStep == Step.Wake)
             {
                 DisplayStatusMessage("OK. Start communication was answered. The speed byte has not been sent.", StatusMessageType.USER);
-                mIdent = 0;
+                if (!mResumeIdent)
+                {
+                    mIdent = 0;
+                }
+
+                mResumeIdent = false;
                 SendIdent();
                 return;
             }
@@ -881,32 +907,16 @@ namespace Communication
             switch (mStep)
             {
                 case Step.Ident:
-                    mIdent++;
-                    if (mIdent < Idents.Length)
+                    if (negative)
                     {
-                        SendIdent();
+                        DisplayStatusMessage("1A 0x" + Idents[mIdent].ToString("X2") + " was refused (" + KWP2000CommInterface.GetResponseCodeString(responseCode) + "). The speed byte has not been sent.", StatusMessageType.USER);
                     }
                     else
                     {
-                        DisplayStatusMessage("OK. Idents finished. The speed byte has not been sent.", StatusMessageType.USER);
-                        if (mProbe && BeforeKey && (InsteadOfSpeedByte != null) && (InsteadOfSpeedByte.Length > 0))
-                        {
-                            DisplayStatusMessage("The request goes out before the key.", StatusMessageType.USER);
-                            SendInstead(InsteadOfSpeedByte);
-                            return true;
-                        }
-
-                        if (WantsKeyBeforeSession())
-                        {
-                            BeginSecurity(false);
-                        }
-                        else
-                        {
-                            DisplayStatusMessage("The speed byte goes out before the key.", StatusMessageType.USER);
-                            SendSession();
-                        }
+                        DisplayStatusMessage("OK. 1A 0x" + Idents[mIdent].ToString("X2") + " answered. The speed byte has not been sent.", StatusMessageType.USER);
                     }
 
+                    AdvanceIdent();
                     return true;
                 case Step.Seed:
                     if (negative || !positive)
@@ -1138,6 +1148,34 @@ namespace Communication
             mService = (byte)KWP2000ServiceID.ReadECUIdentification;
             DisplayStatusMessage("First wake flash: requesting 0x1A 0x" + Idents[mIdent].ToString("X2") + ".", StatusMessageType.USER);
             SendMessage(mService, new byte[] { Idents[mIdent] });
+        }
+
+        private void AdvanceIdent()
+        {
+            mIdent++;
+            if (mIdent < Idents.Length)
+            {
+                SendIdent();
+                return;
+            }
+
+            DisplayStatusMessage("OK. Idents finished. The speed byte has not been sent.", StatusMessageType.USER);
+            if (mProbe && BeforeKey && (InsteadOfSpeedByte != null) && (InsteadOfSpeedByte.Length > 0))
+            {
+                DisplayStatusMessage("The request goes out before the key.", StatusMessageType.USER);
+                SendInstead(InsteadOfSpeedByte);
+                return;
+            }
+
+            if (WantsKeyBeforeSession())
+            {
+                BeginSecurity(false);
+            }
+            else
+            {
+                DisplayStatusMessage("The speed byte goes out before the key.", StatusMessageType.USER);
+                SendSession();
+            }
         }
 
         private void BeginSecurity(bool level1)
@@ -1758,6 +1796,8 @@ namespace Communication
         private bool mSpeedByteSent;
         private byte mBlock;
         private int mIdent;
+        private int mIdentRetried;
+        private bool mResumeIdent;
         private int mOffset;
         private int mTries;
         private int mLoggedPercent = -1;
