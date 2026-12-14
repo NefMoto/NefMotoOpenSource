@@ -106,6 +106,11 @@ namespace Ecuflash
                 return RunInfo(request);
             }
 
+            if (request.TimingWake)
+            {
+                return RunTimingWake(request);
+            }
+
             if (request.DtcObd)
             {
                 return RunObdDtc(request);
@@ -283,6 +288,73 @@ namespace Ecuflash
             }
 
             return RunBootmodeInfo(request, device);
+        }
+
+        static int RunTimingWake(Request request)
+        {
+            DeviceInfo? device = ClaimDevice(request, out int selectStatus);
+            if (device == null)
+            {
+                return selectStatus;
+            }
+
+            Progress("Fast init 0x11. 10 85 50, then timing limits, then the ident list. Erase does not start.");
+            Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
+            var kwp = new KWP2000Interface(LogStatus);
+            HookPrompts(kwp);
+            using var connected = new ManualResetEvent(false);
+            using var terminated = new ManualResetEvent(false);
+            WatchConnection(kwp, connected, terminated);
+            kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
+            kwp.FastInitUseConnectAddressOnly = true;
+            bool started = kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS);
+            if (!started)
+            {
+                Error("Fast init did not start. No speed byte was sent.");
+                return 1;
+            }
+
+            var until = DateTime.UtcNow.AddSeconds(60);
+            bool up = false;
+            while (DateTime.UtcNow < until)
+            {
+                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    up = true;
+                    break;
+                }
+
+                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                {
+                    break;
+                }
+            }
+
+            if (!up)
+            {
+                Error("Fast init was not answered. No speed byte was sent.");
+                ReleaseKwp(kwp, terminated);
+                return 1;
+            }
+
+            var operation = FirstWakeFlashOperation.CreateProbe(kwp, FirstWakeFlashCodec.FastSpeed, false);
+            operation.ReadIdentsAfterTimingLimits();
+            bool success = WaitForOperation(operation, "Reading idents after timing limits.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+            Result("KWP2000 Identification");
+            foreach (string line in operation.IdentLines)
+            {
+                Result("  " + line);
+            }
+
+            if (!string.IsNullOrEmpty(operation.ResultText))
+            {
+                Progress(operation.ResultText);
+            }
+
+            ReleaseKwp(kwp, terminated);
+            return success ? 0 : 1;
         }
 
         static int RunOnChip(Request request)
@@ -2736,6 +2808,11 @@ namespace Ecuflash
                 return ParseInfo(positionals, request, out error);
             }
 
+            if (second.Equals("timing", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseTiming(positionals, request, out error);
+            }
+
             if (positionals.Count < 3)
             {
                 error = CommandError();
@@ -3151,6 +3228,25 @@ namespace Ecuflash
             return null;
         }
 
+        static bool ParseTiming(List<string> positionals, Request request, out string? error)
+        {
+            if (!positionals[0].Equals("kwp", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Timing check is a kwp command.";
+                return false;
+            }
+
+            if ((Trailing(positionals, 2).Count != 0) || request.Slow || request.NoVerify || (request.LayoutName != null) || (request.EepromPart != null))
+            {
+                error = "kwp timing does not take a file, --slow, --layout, --no-verify, or an EEPROM part.";
+                return false;
+            }
+
+            request.Kwp = true;
+            request.TimingWake = true;
+            return Accept(request, out error);
+        }
+
         static bool ParseInfo(List<string> positionals, Request request, out string? error)
         {
             error = null;
@@ -3202,6 +3298,7 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash usb");
             writer.WriteLine("       ecuflash layouts");
             writer.WriteLine("       ecuflash <kwp|bootmode> info [FILE]");
+            writer.WriteLine("       ecuflash kwp timing");
             writer.WriteLine("       ecuflash kwp dtc <read|obd> [FILE]");
             writer.WriteLine("       ecuflash kwp dtc clear");
             writer.WriteLine("       ecuflash bootmode <immo off|lockout clear> [--95040|--95P08|--95080|--95160] [FILE]");
@@ -3229,6 +3326,7 @@ namespace Ecuflash
             Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
             Command(writer, "kwp info", "Read the ECU identification. An optional FILE writes the same lines.");
+            Command(writer, "kwp timing", "On the programming wake, set the inter-byte gap from the timing limits and read the ident list. Erase does not start.");
             Command(writer, "kwp dtc read", "Read the diagnostic trouble codes in the 0x01 session. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc obd", "Read stored and pending codes at address 0x33. The session stays at 10400. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc clear", "Clear diagnostic information in the 0x01 session.");
@@ -3459,6 +3557,7 @@ namespace Ecuflash
             public bool UsbList;
             public bool LayoutList;
             public bool Info;
+            public bool TimingWake;
             public bool Kwp;
             public bool M38M59File;
             public int M38M59FileLength;
