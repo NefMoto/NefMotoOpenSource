@@ -84,7 +84,7 @@ Tabs after you are connected:
 
 ## Logging and DTCs
 
-**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** reports the page at `0x6001E0` and does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads the same identification as **Read ECU Info**. `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. Clear does not checksum the programming flag. See [Flashing — Command line](flashing.md#command-line).
+**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** reports the page at `0x6001E0` and does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads ECU identification. The M5.9.2 OTP boot reads are in [After you connect](#after-you-connect). `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. Clear does not checksum the programming flag. See [Flashing — Command line](flashing.md#command-line).
 
 **KWP2000 Logging:** live variables while KWP2000 is connected. This is not [ME7Logger](https://nefariousmotorsports.com/forum/). After a flash write, logging stays broken until a complete power cycle ([Ident says RAM program after a write](troubleshooting.md#ident-says-ram-program-after-a-write)).
 
@@ -143,7 +143,7 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing FILE writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
 
-On an M5.9.2 OTP boot, `ecuflash kwp info` reads `1A 94`, `1A 95`, `1A 9B`, and `1A 9C` after the refused `10 81`, and prints the flash status in the same format as an ME7 identification read. It does not send a stop-session or a timing request ([M5.9.2](../M5.9.2.md)).
+On an M5.9.2 OTP boot, `ecuflash kwp info` sends one `10 81`, then one `1A 87`. `7F 1A 12` reads one each of `1A 91`, `1A 92`, `1A 93`, `1A 94`, `1A 95`, `1A 9B`, `1A 9C`, and `1A 9D`. A miss keeps going. A reply that is not ASCII prints its bytes in hex. When every nibble is a decimal digit, the line is the digits and `(BCD)`. It does not send a stop-session or a timing request ([M5.9.2](../M5.9.2.md)).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 

@@ -140,12 +140,6 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Otp_info_reads_the_idents_this_session_answers()
-        {
-            Assert.Equal(new byte[] { 0x94, 0x95, 0x9B, 0x9C }, FlashStatusReadOperation.Options);
-        }
-
-        [Fact]
         public void Option_lines_print_a_raw_ident_without_a_scaling_table()
         {
             var info = new KWP2000IdentificationInfo();
@@ -155,6 +149,9 @@ namespace NefMotoOpenSource.Tests
             List<string> lines = info.OptionLines(out bool ramProgram);
 
             Assert.False(ramProgram);
+            Assert.Equal("0x9B, Calibration Identifier: 8D0907557P   D02", lines[0]);
+            info.IdentOptionData[0x9B] = new byte[] { 0x38, 0x44, 0x30, 0x39, 0x30, 0x37, 0x35, 0x35, 0x37, 0x50, 0x20, 0x20, 0x20, 0x44, 0x30, 0x32, 0x6B, 0x18, 0x38, 0x44 };
+            lines = info.OptionLines(out ramProgram);
             Assert.Equal("0x9B, Calibration Identifier: 8D0907557P   D02", lines[0]);
             Assert.Equal("0x9C, Flash Status: 00 10 97 00 (attempts 16, successful 151)", lines[1]);
         }
@@ -178,10 +175,15 @@ namespace NefMotoOpenSource.Tests
         public void Held_ident_lines_keep_each_connect_block()
         {
             List<string> lines = KWP2000Interface.IdentLinesForPrint(
-                new[] { "PART      ", "1.8L R4 ENGINE" },
+                new[] { "PART      ", "1.8L R4 ENGINE", "MOTR AT D02" },
                 "PART      ");
 
-            Assert.Equal(new[] { "PART", "1.8L R4 ENGINE" }, lines);
+            Assert.Equal(new[]
+            {
+                "Part Number:      PART",
+                "Component String: 1.8L R4 ENGINE",
+                "                  MOTR AT D02",
+            }, lines);
         }
 
         [Fact]
@@ -189,7 +191,7 @@ namespace NefMotoOpenSource.Tests
         {
             List<string> lines = KWP2000Interface.IdentLinesForPrint(null, "PART      ");
 
-            Assert.Equal(new[] { "PART" }, lines);
+            Assert.Equal(new[] { "Part Number:      PART" }, lines);
         }
     }
 }

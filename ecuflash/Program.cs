@@ -465,47 +465,100 @@ namespace Ecuflash
             {
                 if (kwp.IsHeldKWP1281Session)
                 {
-                    return FinishProductLines(kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
+                    return FinishTitledLines("KWP1281 Identification", kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
                 }
 
                 if (!kwp.StandardSessionNoted)
                 {
                     var probe = new StandardSessionProbeOperation(kwp);
-                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                     if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
                     {
                         return 1;
                     }
                 }
 
-                if (kwp.IsFirstWakeKWP2000())
+                if (kwp.StandardSessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)
                 {
-                    return ReadOtpLockout(kwp, terminated, request.OutputPath);
+                    return ReadInfoAfterRefusal(request, kwp, terminated);
                 }
 
-                var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
-                bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false);
-                if (!success)
-                {
-                    Error("Reading all ECU info failed.");
-                    return 1;
-                }
-
-                return PrintKwpInfo(operation.ECUInfo, request.OutputPath);
+                return ReadMe7Info(request, kwp, terminated);
             });
         }
 
-        static int ReadOtpLockout(KWP2000Interface kwp, ManualResetEvent terminated, string? outputPath)
+        static int ReadInfoAfterRefusal(Request request, KWP2000Interface kwp, ManualResetEvent terminated)
         {
-            var read = new FlashStatusReadOperation(kwp);
-            bool readStatus = WaitForOperation(read, "Reading ECU identification.", () => ReleaseKwp(kwp, terminated), showPercent: false);
-            if (!readStatus || (read.Status == null) || (read.Status.Length == 0))
+            var part = SendIdent(kwp, terminated, KWP2000IdentificationOption.vehicleManufacturerSparePartNumber);
+            if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
             {
-                Error("Flash status 0x1A 0x9C was not read.");
                 return 1;
             }
 
-            return PrintKwpInfo(read.Info, outputPath);
+            if (KwpInfoIdent.UseMe7Read(part.Answered, part.NegativeCode))
+            {
+                Log(1, "1A 87 answered. Reading the ME7 idents.");
+                return ReadMe7Info(request, kwp, terminated);
+            }
+
+            if (!KwpInfoIdent.ReadCalibrationIdent(part.Answered, part.NegativeCode))
+            {
+                Error("1A 87 was not answered. The session was not opened again.");
+                return 1;
+            }
+
+            Progress("1A 87 was refused with 7F 1A 12. The session stays open.");
+            var info = new KWP2000IdentificationInfo();
+            foreach (byte option in KwpInfoIdent.AfterPartRefusal)
+            {
+                if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    return 1;
+                }
+
+                if (!ReadIdent(kwp, terminated, (KWP2000IdentificationOption)option, out OneIdentOperation ident))
+                {
+                    if (option == (byte)KWP2000IdentificationOption.calibrationDate)
+                    {
+                        Error("1A 9B was not answered. The session was not opened again.");
+                        return 1;
+                    }
+
+                    Progress("1A " + option.ToString("X2") + " was not answered. One send. The session was not opened again.");
+                    continue;
+                }
+
+                info.IdentOptionData[option] = ident.Data;
+            }
+
+            return PrintKwpInfo(info, request.OutputPath);
+        }
+
+        static OneIdentOperation SendIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option, int statusLevel = 0)
+        {
+            var ident = new OneIdentOperation(kwp, (byte)option);
+            WaitForOperation(ident, "Reading 1A " + ((byte)option).ToString("X2") + ". One send.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: statusLevel);
+            return ident;
+        }
+
+        static bool ReadIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option, out OneIdentOperation ident)
+        {
+            ident = SendIdent(kwp, terminated, option, 1);
+            return (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                && ident.Answered && !ident.NegativeCode.HasValue && (ident.Data != null);
+        }
+
+        static int ReadMe7Info(Request request, KWP2000Interface kwp, ManualResetEvent terminated)
+        {
+            var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
+            bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
+            if (!success)
+            {
+                Error("Reading all ECU info failed.");
+                return 1;
+            }
+
+            return PrintKwpInfo(operation.ECUInfo, request.OutputPath);
         }
 
         static int PrintKwpInfo(KWP2000IdentificationInfo identInfo, string? outputPath)
@@ -513,11 +566,11 @@ namespace Ecuflash
             if (identInfo.IdentOptionData.Count == 0)
             {
                 Progress("No ECU info read.");
-                return FinishProductLines(new List<string>(), outputPath, "ECU info entries");
+                return FinishTitledLines("KWP2000 Identification", new List<string>(), outputPath, "ECU info entries");
             }
 
             List<string> lines = identInfo.OptionLines(out bool ramProgram);
-            int status = FinishProductLines(lines, outputPath, "ECU info entries");
+            int status = FinishTitledLines("KWP2000 Identification", lines, outputPath, "ECU info entries");
             if (ramProgram)
             {
                 Progress(KWP2000RamProgramIdent.UserStatusMessage);
@@ -540,6 +593,21 @@ namespace Ecuflash
 
                 return FinishProductLines(lines, request.OutputPath, "bootmode ECU info entries");
             });
+        }
+
+        static int FinishTitledLines(string title, IReadOnlyList<string> lines, string? outputPath, string label)
+        {
+            IReadOnlyList<string> body = lines ?? new List<string>();
+            var titled = new List<string> { title };
+            titled.AddRange(body);
+
+            if (outputPath != null)
+            {
+                return SaveLines(outputPath, titled, label) ? 0 : 1;
+            }
+
+            Result(title);
+            return FinishProductLines(body, null, label);
         }
 
         static int FinishProductLines(IReadOnlyList<string> lines, string? outputPath, string label)
@@ -574,7 +642,7 @@ namespace Ecuflash
 
                 uint[] baudRates = SessionBaudRates(request.Baud);
                 var probe = new StandardSessionProbeOperation(kwp);
-                bool probed = WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                bool probed = WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                 if (!probed)
                 {
                     Error(request.DtcClear ? "Clearing ECU diagnostic information failed." : "Reading all ECU DTCs failed.");
@@ -1415,7 +1483,7 @@ namespace Ecuflash
                 Operation probe = KwpFullWrite.ProbeIfNeeded(kwp);
                 if (probe != null)
                 {
-                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                     if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
                     {
                         return 1;
@@ -1672,9 +1740,9 @@ namespace Ecuflash
             return 0;
         }
 
-        static bool WaitForOperation(Operation operation, string status, Action release, bool showPercent = true)
+        static bool WaitForOperation(Operation operation, string status, Action release, bool showPercent = true, int statusLevel = 0)
         {
-            Progress(status);
+            Log(statusLevel, status);
             using var done = new ManualResetEvent(false);
             bool operationSucceeded = false;
             if (showPercent)

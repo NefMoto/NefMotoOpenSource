@@ -3313,23 +3313,24 @@ namespace Communication
         // ASCII blocks from the short connect. The held greeting does not replace these.
         private readonly List<string> mKwp1281IdentLines = new List<string>();
 
+        // First block is the part number. Later blocks are one component string.
         internal static List<string> IdentLinesForPrint(IEnumerable<string> blocks, string greeting)
         {
-            var lines = new List<string>();
+            var parts = new List<string>();
             if (blocks != null)
             {
                 foreach (string block in blocks)
                 {
-                    AddIdentLine(lines, block);
+                    AddIdentText(parts, block);
                 }
             }
 
-            if (lines.Count == 0)
+            if (parts.Count == 0)
             {
-                AddIdentLine(lines, greeting);
+                AddIdentText(parts, greeting);
             }
 
-            return lines;
+            return FormatHeldIdentLines(parts);
         }
 
         public List<string> HeldConnectLines()
@@ -3337,14 +3338,42 @@ namespace Communication
             return IdentLinesForPrint(mKwp1281IdentLines, Kwp1281ConnectInfo);
         }
 
-        private static void AddIdentLine(List<string> lines, string text)
+        const string PartHeader = "Part Number: ";
+        const string ComponentHeader = "Component String: ";
+
+        private static List<string> FormatHeldIdentLines(List<string> parts)
+        {
+            var lines = new List<string>();
+            if ((parts == null) || (parts.Count == 0))
+            {
+                return lines;
+            }
+
+            string pad = new string(' ', ComponentHeader.Length - PartHeader.Length);
+            lines.Add(PartHeader + pad + parts[0]);
+            if (parts.Count < 2)
+            {
+                return lines;
+            }
+
+            lines.Add(ComponentHeader + parts[1]);
+            string indent = new string(' ', ComponentHeader.Length);
+            for (int i = 2; i < parts.Count; i++)
+            {
+                lines.Add(indent + parts[i]);
+            }
+
+            return lines;
+        }
+
+        private static void AddIdentText(List<string> parts, string text)
         {
             if (string.IsNullOrWhiteSpace(text))
             {
                 return;
             }
 
-            lines.Add(text.TrimEnd());
+            parts.Add(text.TrimEnd());
         }
 
 

@@ -716,6 +716,11 @@ namespace Communication
             return identOptionEnum.ToString();
         }
 
+        public static string FormatLine(byte identOption, string value)
+        {
+            return "0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value;
+        }
+
         public List<string> OptionLines(out bool ramProgram)
         {
             var lines = new List<string>();
@@ -733,7 +738,7 @@ namespace Communication
                 }
                 else if (IdentOptionData.TryGetValue(identOption, out byte[] raw))
                 {
-                    value = Printable(raw);
+                    value = IdentValue(identOption, raw);
                 }
 
                 if (!ramProgram && KWP2000RamProgramIdent.ContainsRamProgramIdent(value))
@@ -741,7 +746,7 @@ namespace Communication
                     ramProgram = true;
                 }
 
-                lines.Add("0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
+                lines.Add(FormatLine(identOption, value));
             }
 
             return lines;
@@ -750,6 +755,149 @@ namespace Communication
         public static string Printable(byte[] data)
         {
             return (data == null) ? "" : new string(data.Select(b => (char)b).Where(c => (c >= ' ') && (c < 0x7F)).ToArray()).Trim();
+        }
+
+        // ASCII text, or the raw bytes when the payload is not ASCII. 9B keeps the calibration line.
+        public static string IdentValue(byte option, byte[] raw)
+        {
+            if (raw == null)
+            {
+                return "";
+            }
+
+            if (option == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
+            {
+                return KWP2000FlashStatus.Format(raw);
+            }
+
+            if (option == (byte)KWP2000IdentificationOption.calibrationDate)
+            {
+                return CalibrationText(raw);
+            }
+
+            int end = raw.Length;
+            while ((end > 0) && ((raw[end - 1] == 0x00) || (raw[end - 1] == 0xFF) || (raw[end - 1] == 0x20)))
+            {
+                end--;
+            }
+
+            int start = 0;
+            while ((start < end) && ((raw[start] == 0x00) || (raw[start] == 0x20)))
+            {
+                start++;
+            }
+
+            for (int i = start; i < end; i++)
+            {
+                if ((raw[i] < 0x20) || (raw[i] >= 0x7F))
+                {
+                    start = end;
+                    break;
+                }
+            }
+
+            return (start == end) ? HexOrBcd(raw) : System.Text.Encoding.ASCII.GetString(raw, start, end - start);
+        }
+
+        // Digits and (BCD) when every nibble is 0-9. Otherwise the bytes.
+        static string HexOrBcd(byte[] data)
+        {
+            if ((data == null) || (data.Length == 0))
+            {
+                return "";
+            }
+
+            var text = new System.Text.StringBuilder(data.Length * 2);
+            for (int i = 0; i < data.Length; i++)
+            {
+                int high = data[i] >> 4;
+                int low = data[i] & 0x0F;
+                if ((high > 9) || (low > 9))
+                {
+                    return HexBytes(data);
+                }
+
+                text.Append((char)('0' + high));
+                text.Append((char)('0' + low));
+            }
+
+            return text + " (BCD)";
+        }
+
+        public static string HexBytes(byte[] data)
+        {
+            return ((data == null) || (data.Length == 0)) ? "" : string.Join(" ", data.Select(b => b.ToString("X2")));
+        }
+
+        // Letters, digits, and spaces, stopping at the first other byte.
+        // A version of one letter, digits, and one more letter keeps the letter and the digits.
+        public static string CalibrationText(byte[] data)
+        {
+            if (data == null)
+            {
+                return "";
+            }
+
+            var text = new System.Text.StringBuilder();
+            for (int i = 0; i < data.Length; i++)
+            {
+                char c = (char)data[i];
+                if (!IsCalibrationChar(c))
+                {
+                    break;
+                }
+
+                text.Append(c);
+            }
+
+            string printable = text.ToString().Trim();
+            int space = printable.IndexOf(' ');
+            if (space < 0)
+            {
+                return printable;
+            }
+
+            int token = space;
+            while ((token < printable.Length) && (printable[token] == ' '))
+            {
+                token++;
+            }
+
+            int end = token;
+            while ((end < printable.Length) && (printable[end] != ' '))
+            {
+                end++;
+            }
+
+            if ((end > token + 2) && IsLetter(printable[token]) && IsLetter(printable[end - 1]) && AllDigits(printable, token + 1, end - 1))
+            {
+                end--;
+            }
+
+            return printable.Substring(0, end);
+        }
+
+        static bool IsCalibrationChar(char c)
+        {
+            return IsLetter(c) || ((c >= '0') && (c <= '9')) || (c == ' ');
+        }
+
+        static bool IsLetter(char c)
+        {
+            return ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z'));
+        }
+
+        static bool AllDigits(string text, int start, int end)
+        {
+            for (int i = start; i < end; i++)
+            {
+                if ((text[i] < '0') || (text[i] > '9'))
+                {
+                    return false;
+                }
+            }
+
+            return start < end;
         }
     }
 
