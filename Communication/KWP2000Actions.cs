@@ -871,6 +871,32 @@ namespace Communication
             return data;
         }
 
+        // P2 max bytes at or above 0xF0 are not a 25 ms count. Sending one back gets no reply.
+        // A record that does not encode back to the same bytes is not settable either.
+        public static bool EchoLimits(byte[] data, out TimingParameters limits)
+        {
+            limits = null;
+            if ((data == null) || (data.Length != 6) || (data[2] >= 0xF0))
+            {
+                return false;
+            }
+
+            limits = new TimingParameters();
+            GetTimingParamsFromData(data, limits);
+            byte[] echoed = CreateMessageData(TimingParameterIdentifier.SetValues, limits);
+            for (int i = 1; i < 6; i++)
+            {
+                if (echoed[i] != data[i])
+                {
+                    limits = null;
+                    return false;
+                }
+            }
+
+            limits.EnforceTimingIntervalRequirements();
+            return true;
+        }
+
         public TimingParameterIdentifier mTPI;
         public TimingParameters mTimingParams;
     };
@@ -986,11 +1012,21 @@ namespace Communication
                     else if (mState == NegotiationState.READ_LIMITS)
                     {
                         //not setting P2 max to max causes data transfer problems, default 50ms seems too short
-                        AccessTimingParameters.GetTimingParamsFromData(message.mData, mCurrentTimingParams);
-
-                        DisplayStatusMessage("Read timing limits: " + mCurrentTimingParams.ToString(), StatusMessageType.DEV);
-
-                        mCurrentTimingParams.EnforceTimingIntervalRequirements();
+                        if (AccessTimingParameters.EchoLimits(message.mData, out mCurrentTimingParams))
+                        {
+                            DisplayStatusMessage("Read timing limits: " + mCurrentTimingParams.ToString(), StatusMessageType.DEV);
+                        }
+                        else if (FirstWakeFlashCodec.TimingSet(message.mData, out mCurrentTimingParams))
+                        {
+                            DisplayStatusMessage("Timing limits are not settable. Setting " + mCurrentTimingParams.ToString() + ".", StatusMessageType.DEV);
+                        }
+                        else
+                        {
+                            DisplayStatusMessage("Timing limits are not a 6 byte record. Communication timings are unchanged.", StatusMessageType.USER);
+                            ActionCompleted(true);
+                            handled = true;
+                            return handled;
+                        }
 
                         DisplayStatusMessage("Requesting timing limits: " + mCurrentTimingParams.ToString(), StatusMessageType.DEV);
 
