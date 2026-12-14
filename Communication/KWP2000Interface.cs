@@ -1143,10 +1143,11 @@ namespace Communication
             return (int)(limitMs - elapsedMs);
         }
 
-        // "Waiting 4 s of 5." PROGRESS drives the CLI countdown and the GUI bar.
-        public static string IdleWaitMessage(int secondsLeft, int secondsTotal)
+        // "Waiting 4s." Percent is (total - left) / total. The GUI bar uses that percent.
+        public static ProgressSample IdleWait(int secondsLeft, int secondsTotal)
         {
-            return "Waiting " + secondsLeft + " s of " + secondsTotal + ".";
+            float percent = (secondsTotal <= 0) ? 100f : (100f * (secondsTotal - secondsLeft) / secondsTotal);
+            return new ProgressSample(percent, "Waiting " + secondsLeft + "s.", true, true);
         }
 
         internal static int SlowInitBitPercent(int bitsDone, int bitsTotal)
@@ -1159,47 +1160,11 @@ namespace Communication
             return Math.Min(100, (bitsDone * 100) / bitsTotal);
         }
 
-        public static string SlowInitPercentMessage(int percent)
+        // "Address byte 10%" until the last bit, then "Address byte sent."
+        public static ProgressSample SlowInitProgress(int percent)
         {
-            return "Address byte " + percent + "%.";
-        }
-
-        public static bool TryParseSlowInitPercent(string message, out int percent)
-        {
-            percent = 0;
-            const string prefix = "Address byte ";
-            if (string.IsNullOrEmpty(message) || !message.StartsWith(prefix, StringComparison.Ordinal) || !message.EndsWith("%.", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            string body = message.Substring(prefix.Length, message.Length - prefix.Length - 2);
-            return int.TryParse(body, out percent) && (percent >= 0) && (percent <= 100);
-        }
-
-        public static bool TryParseIdleWait(string message, out int secondsLeft, out int secondsTotal)
-        {
-            secondsLeft = 0;
-            secondsTotal = 0;
-            const string prefix = "Waiting ";
-            const string middle = " s of ";
-            if (string.IsNullOrEmpty(message) || !message.StartsWith(prefix) || !message.EndsWith("."))
-            {
-                return false;
-            }
-
-            string body = message.Substring(prefix.Length, message.Length - prefix.Length - 1);
-            int split = body.IndexOf(middle, StringComparison.Ordinal);
-            if (split <= 0)
-            {
-                return false;
-            }
-
-            return int.TryParse(body.Substring(0, split), out secondsLeft)
-                && int.TryParse(body.Substring(split + middle.Length), out secondsTotal)
-                && (secondsTotal > 0)
-                && (secondsLeft >= 0)
-                && (secondsLeft <= secondsTotal);
+            string text = (percent >= 100) ? "Address byte sent." : ("Address byte " + percent + "%");
+            return new ProgressSample(percent, text, false, true);
         }
 
         private void WaitOutTesterTimeout(int waitMs)
@@ -1224,7 +1189,7 @@ namespace Communication
                 if (leftSeconds != shown)
                 {
                     shown = leftSeconds;
-                    DisplayStatusMessage(IdleWaitMessage(leftSeconds, totalSeconds), StatusMessageType.PROGRESS);
+                    ReportProgress(IdleWait(leftSeconds, totalSeconds));
                 }
 
                 if (leftMs <= 0)
@@ -1928,7 +1893,7 @@ namespace Communication
                     }
 
                     slowInitBitsDone++;
-                    DisplayStatusMessage(SlowInitPercentMessage(SlowInitBitPercent(slowInitBitsDone, slowInitBitsTotal)), StatusMessageType.PROGRESS);
+                    ReportProgress(SlowInitProgress(SlowInitBitPercent(slowInitBitsDone, slowInitBitsTotal)));
                 }
                 void LogSlowInitBitPeriod(string bitLabel, bool lineLow, bool setBreakToggled)
                 {

@@ -64,15 +64,17 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Idle_wait_message_counts_down()
+        public void Idle_wait_sample_counts_down()
         {
-            Assert.Equal("Waiting 4 s of 5.", KWP2000Interface.IdleWaitMessage(4, 5));
-            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 4 s of 5.", out int left, out int total));
-            Assert.Equal(4, left);
-            Assert.Equal(5, total);
-            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 0 s of 5.", out left, out total));
-            Assert.Equal(0, left);
-            Assert.False(KWP2000Interface.TryParseIdleWait("Waiting for the previous tester response timeout to expire.", out _, out _));
+            ProgressSample waiting = KWP2000Interface.IdleWait(4, 5);
+            Assert.Equal("Waiting 4s.", waiting.Text);
+            Assert.Equal(20f, waiting.Percent);
+            Assert.True(waiting.Pane);
+            Assert.True(waiting.HoldLine);
+
+            ProgressSample done = KWP2000Interface.IdleWait(0, 5);
+            Assert.Equal("Waiting 0s.", done.Text);
+            Assert.Equal(100f, done.Percent);
         }
 
         [Fact]
@@ -80,10 +82,16 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Equal(10, KWP2000Interface.SlowInitBitPercent(1, 10));
             Assert.Equal(100, KWP2000Interface.SlowInitBitPercent(10, 10));
-            Assert.Equal("Address byte 10%.", KWP2000Interface.SlowInitPercentMessage(10));
-            Assert.True(KWP2000Interface.TryParseSlowInitPercent("Address byte 10%.", out int percent));
-            Assert.Equal(10, percent);
-            Assert.False(KWP2000Interface.TryParseSlowInitPercent("Address byte sent.", out _));
+
+            ProgressSample mid = KWP2000Interface.SlowInitProgress(10);
+            Assert.Equal("Address byte 10%", mid.Text);
+            Assert.Equal(10f, mid.Percent);
+            Assert.False(mid.Pane);
+            Assert.True(mid.HoldLine);
+
+            ProgressSample done = KWP2000Interface.SlowInitProgress(100);
+            Assert.Equal("Address byte sent.", done.Text);
+            Assert.Equal(100f, done.Percent);
         }
 
         [Fact]
