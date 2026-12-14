@@ -143,7 +143,7 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing FILE writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
 
-On an M5.9.2 OTP boot, `ecuflash kwp info` sends one `10 81`, then one `1A 87`. `7F 1A 12` reads one each of `1A 91`, `1A 92`, `1A 93`, `1A 94`, `1A 95`, `1A 9B`, `1A 9C`, and `1A 9D`. A miss keeps going. A reply that is not ASCII prints its bytes in hex. When every nibble is a decimal digit, the line is the digits and `(BCD)`. It does not send a stop-session or a timing request ([M5.9.2](../M5.9.2.md)).
+On an M5.9.2 OTP boot, `ecuflash kwp info` sends one `10 81`, then one `1A 87`. `7F 1A 12` reads the scaling table and each option in it, then `1A 9C` when the table omits flash status. That read sets communication timing from the limits when the record can be set. A negative reply on one option is skipped. No reply stops the read. A silent `1A 87` does not open the session again. A reply that is not ASCII prints its bytes in hex. When every nibble is a decimal digit, the line is the digits and `(BCD)` ([M5.9.2](../M5.9.2.md)).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 

@@ -3872,45 +3872,36 @@ namespace Communication
         protected override void OnActionCompleted(CommunicationAction action, bool success)
         {
             //ignore actions not started by this code
-            if (action == mMyLastStartedAction)
+            if ((action == mMyLastStartedAction) && (action is ReadECUIdentificationAction))
             {
-                if (success)
+                var identAction = (ReadECUIdentificationAction)action;
+
+                if ((mState == State.ReadScalingTable) && success)
                 {
-                    if (action is ReadECUIdentificationAction)
+                    ECUInfo.ScalingTable.ScalingTableData = identAction.IdentificationData;
+                    mCurrentIdentOptionIndex = 0;
+                    mIdentOptionsInScalingTable = ECUInfo.ScalingTable.OptionsToRead();
+                    mState = State.ReadIdentificationOptions;
+                    OnUpdatePercentComplete(0);
+                }
+                else if (mState == State.ReadIdentificationOptions)
+                {
+                    // A negative reply skips that option. No reply fails the read.
+                    if (success)
                     {
-                        var identAction = action as ReadECUIdentificationAction;
+                        ECUInfo.IdentOptionData.Add(identAction.IdentificationOption, identAction.IdentificationData);
+                    }
+                    else if (action.CompletedWithoutCommunicationError)
+                    {
+                        success = true;
+                    }
 
-                        if (mState == State.ReadScalingTable)
-                        {
-                            ECUInfo.ScalingTable.ScalingTableData = identAction.IdentificationData;
-
-                            mCurrentIdentOptionIndex = 0;
-
-                            if (ECUInfo.ScalingTable.GetIdentificationOptionsInScalingTable(out mIdentOptionsInScalingTable))
-                            {
-                                mState = State.ReadIdentificationOptions;
-                            }
-                            else
-                            {
-                                mState = State.Finished;
-                            }
-                        }
-                        else
-                        {
-                            ECUInfo.IdentOptionData.Add(identAction.IdentificationOption, identAction.IdentificationData);
-
-                            mCurrentIdentOptionIndex++;
-
-                            if (mCurrentIdentOptionIndex < mIdentOptionsInScalingTable.Length)
-                            {
-                                mState = State.ReadIdentificationOptions;
-                            }
-                            else
-                            {
-                                mState = State.Finished;
-                            }
-                        }
-
+                    if (success)
+                    {
+                        mCurrentIdentOptionIndex++;
+                        mState = (mCurrentIdentOptionIndex < mIdentOptionsInScalingTable.Length)
+                            ? State.ReadIdentificationOptions
+                            : State.Finished;
                         OnUpdatePercentComplete(((float)mCurrentIdentOptionIndex / (float)mIdentOptionsInScalingTable.Length) * 100);
                     }
                 }
@@ -3999,9 +3990,8 @@ namespace Communication
         }
     }
 
-    // Called only after one 10 81 of 7F 10 12. One 1A 87 chooses the info read.
-    // A spare-part string opens the ME7 session. 7F 1A 12 reads the option list.
-    // Silence does not open the session again.
+    // Called only after one 10 81 of 7F 10 12. One 1A 87 chooses whether the ident read starts.
+    // An answer or 7F 1A 12 reads the scaling table. Silence does not open the session again.
     public static class KwpInfoIdent
     {
         public static bool UseMe7Read(bool answered, byte? negativeCode)
@@ -4014,7 +4004,7 @@ namespace Communication
             return answered && (negativeCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
         }
 
-        // 9B is required. A miss on any other option does not open the session again.
+        // kwp timing walks this list after the limits are set. It does not read the scaling table.
         public static readonly byte[] AfterPartRefusal =
         {
             0x91, 0x92, 0x93, 0x94, 0x95, 0x9B, 0x9C, 0x9D,
