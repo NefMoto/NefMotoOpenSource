@@ -378,7 +378,10 @@ namespace Communication
                 SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, DEFAULT_KEY_BYTE_1, DEFAULT_KEY_BYTE_2);
 
                 ClearMessageBuffers();
-                KillSendReceiveThread();
+                if (!KillSendReceiveThread())
+                {
+                    return false;
+                }
 
                 if (OpenCommunicationDevice(SelectedDeviceInfo))
                 {
@@ -468,7 +471,8 @@ namespace Communication
         }
 
         // Close the open session without 0x82 and without a stop-session.
-        // The send thread exits, and a later connect can open the device again.
+        // The send thread exits on its own. A later connect waits until it is gone.
+        // Joining it here blocks the UI thread, and the exit needs that thread.
         public void ReleaseWithoutStopCommunication()
         {
             mNumConnectionAttemptsRemaining = 0;
@@ -476,11 +480,6 @@ namespace Communication
                 && (ConnectionStatus != ConnectionStatusType.CommunicationTerminated))
             {
                 ConnectionStatus = ConnectionStatusType.Disconnected;
-            }
-
-            if ((mSendReceiveThread != null) && mSendReceiveThread.IsAlive)
-            {
-                mSendReceiveThread.Join(5000);
             }
         }
 
@@ -1069,7 +1068,12 @@ namespace Communication
 
         private bool OpenObdProbeDevice()
         {
-            KillSendReceiveThread();
+            if (!KillSendReceiveThread())
+            {
+                DisplayStatusMessage("Could not open " + (SelectedDeviceInfo?.Type.ToString() ?? "communication") + " device.", StatusMessageType.USER);
+                return false;
+            }
+
             if (!OpenCommunicationDevice(SelectedDeviceInfo))
             {
                 DisplayStatusMessage("Could not open " + (SelectedDeviceInfo?.Type.ToString() ?? "communication") + " device.", StatusMessageType.USER);

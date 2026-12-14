@@ -599,6 +599,8 @@ namespace ECUFlasher
         private bool mM38M59Wake;
         private byte[] mM38M59Image;
         private uint mM38M59Attempts;
+        private int mM38M59ConnectTries;
+        private System.Windows.Threading.DispatcherTimer mM38M59ConnectTimer;
         private int mFlashDetectPromptGeneration;
         private const string FlashTypeNotDetectedLayoutName = "Flash type not detected";
 
@@ -1227,16 +1229,74 @@ namespace ECUFlasher
             iface.NumConnectionAttempts = 1;
             iface.FastInitUseConnectAddressOnly = true;
             mM38M59Wake = true;
+            BeginM38M59Connect();
+        }
+
+        // Connect after the open session's send thread has exited.
+        // That exit updates status on this dispatcher, so the timer waits instead of joining.
+        private void BeginM38M59Connect()
+        {
+            StopM38M59ConnectTimer();
+            mM38M59ConnectTries = 0;
+            mM38M59ConnectTimer = new System.Windows.Threading.DispatcherTimer();
+            mM38M59ConnectTimer.Interval = TimeSpan.FromMilliseconds(50);
+            mM38M59ConnectTimer.Tick += OnM38M59ConnectTick;
+            mM38M59ConnectTimer.Start();
+        }
+
+        private void StopM38M59ConnectTimer()
+        {
+            if (mM38M59ConnectTimer == null)
+            {
+                return;
+            }
+
+            mM38M59ConnectTimer.Stop();
+            mM38M59ConnectTimer.Tick -= OnM38M59ConnectTick;
+            mM38M59ConnectTimer = null;
+        }
+
+        private void OnM38M59ConnectTick(object sender, EventArgs e)
+        {
+            var kwp = KwpViewModel();
+            KWP2000Interface iface = (kwp != null) ? kwp.KWP2000CommInterface : null;
+            if (!mM38M59Wake || (iface == null))
+            {
+                StopM38M59ConnectTimer();
+                return;
+            }
+
+            if (iface.IsSendReceiveThreadRunning()
+                || (iface.ConnectionStatus != CommunicationInterface.ConnectionStatusType.CommunicationTerminated))
+            {
+                mM38M59ConnectTries++;
+                // 40 ticks of 50 ms. Then the fast init does not start.
+                if (mM38M59ConnectTries < 40)
+                {
+                    return;
+                }
+
+                FailM38M59Connect(iface);
+                return;
+            }
+
+            StopM38M59ConnectTimer();
             iface.ConnectionStatusChangedEvent += OnM38M59Wake;
             if (!iface.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS))
             {
-                mM38M59Wake = false;
-                iface.ConnectionStatusChangedEvent -= OnM38M59Wake;
-                iface.NumConnectionAttempts = mM38M59Attempts;
-                iface.FastInitUseConnectAddressOnly = false;
-                App.OperationInProgress = false;
-                App.DisplayStatusMessage("Fast init to 0x11 did not start. No speed byte was sent.", StatusMessageType.USER);
+                FailM38M59Connect(iface);
             }
+        }
+
+        private void FailM38M59Connect(KWP2000Interface iface)
+        {
+            StopM38M59ConnectTimer();
+            mM38M59Wake = false;
+            iface.ConnectionStatusChangedEvent -= OnM38M59Wake;
+            iface.NumConnectionAttempts = mM38M59Attempts;
+            iface.FastInitUseConnectAddressOnly = false;
+            App.OperationInProgress = false;
+            App.DisplayStatusMessage("Fast init to 0x11 did not start. No speed byte was sent.", StatusMessageType.USER);
         }
 
         private void OnM38M59Wake(CommunicationInterface comm, CommunicationInterface.ConnectionStatusType status, bool willReconnect)

@@ -810,29 +810,32 @@ namespace Communication
             }
         }
 
-        protected void KillSendReceiveThread()
+        // False means the thread is still inside SendReceiveThread and still owns the device.
+        protected bool KillSendReceiveThread()
         {
             if (mSendReceiveThread != null && mSendReceiveThread.IsAlive)
             {
                 DisplayStatusMessage("Requesting cancellation of send receive thread.", StatusMessageType.LOG);
 
-                // Cancel the task/thread via the cancellation token
+                // Cancel so the sleep after SendReceiveThread returns can end.
                 _cancellationTokenSource?.Cancel();
 
-                // Wait for the thread to finish with a timeout to prevent UI hanging
-                // Use a reasonable timeout (2 seconds) - if thread doesn't exit, we'll continue anyway
+                // Two seconds. A thread still inside SendReceiveThread keeps the device.
                 if (!mSendReceiveThread.Join(2000))
                 {
-                    DisplayStatusMessage("Send receive thread did not exit within timeout, continuing with cleanup.", StatusMessageType.LOG);
+                    DisplayStatusMessage("Send receive thread did not exit within timeout. The device stays with that thread.", StatusMessageType.LOG);
+                    return false;
                 }
             }
 
-            // Clean up resources
+            // The thread has exited.
             mSendReceiveThread = null;
             _cancellationTokenSource?.Dispose();
+            _cancellationTokenSource = null;
+            return true;
         }
 
-        protected bool IsSendReceiveThreadRunning()
+        public bool IsSendReceiveThreadRunning()
         {
             return mSendReceiveThread != null && mSendReceiveThread.IsAlive;
         }

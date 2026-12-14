@@ -473,7 +473,11 @@ namespace Communication
             {
                 mNumConnectionAttemptsRemaining = NumConnectionAttempts;
 
-                KillSendReceiveThread();
+                if (!KillSendReceiveThread())
+                {
+                    DisplayStatusMessage("Could not open communication device.", StatusMessageType.ERROR);
+                    return false;
+                }
 
                 if (OpenCommunicationDevice(SelectedDeviceInfo))
                 {
