@@ -80,10 +80,26 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Equal(10, KWP2000Interface.SlowInitBitPercent(1, 10));
             Assert.Equal(100, KWP2000Interface.SlowInitBitPercent(10, 10));
-            Assert.Equal("Slow init 10%.", KWP2000Interface.SlowInitPercentMessage(10));
-            Assert.True(KWP2000Interface.TryParseSlowInitPercent("Slow init 10%.", out int percent));
+            Assert.Equal("Address byte 10%.", KWP2000Interface.SlowInitPercentMessage(10));
+            Assert.True(KWP2000Interface.TryParseSlowInitPercent("Address byte 10%.", out int percent));
             Assert.Equal(10, percent);
-            Assert.False(KWP2000Interface.TryParseSlowInitPercent("Slow init done.", out _));
+            Assert.False(KWP2000Interface.TryParseSlowInitPercent("Address byte sent.", out _));
+        }
+
+        [Fact]
+        public void Key_byte_parity_corrects_a_10400_frame()
+        {
+            Assert.False(KWP2000Interface.KeyByteHasOddParity(0x0A));
+            Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x0A));
+            Assert.Equal(0x75, (byte)~KWP2000Interface.KeyByteWithOddParity(0x0A));
+            Assert.True(KWP2000Interface.KeyByteHasOddParity(0x8A));
+            Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x8A));
+            Assert.True(KWP2000Interface.KeyByteHasOddParity(0x01));
+            Assert.Equal(0x01, KWP2000Interface.KeyByteWithOddParity(0x01));
+            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x8A));
+            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x0A));
+            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0xEF, 0x8F));
+            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(9600, 0x01, 0x8A));
         }
 
         [Fact]

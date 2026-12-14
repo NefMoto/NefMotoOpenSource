@@ -336,6 +336,11 @@ namespace Ecuflash
             using var terminated = new ManualResetEvent(false);
             WatchConnection(kwp, connected, terminated);
             kwp.SelectedDeviceInfo = device;
+            if (request.Slow)
+            {
+                kwp.NumConnectionAttempts = 1;
+            }
+
             byte connectAddress = request.Slow
                 ? KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS
                 : KWP2000Interface.DEFAULT_ECU_FASTINIT_KWP2000_PHYSICAL_ADDRESS;
@@ -635,6 +640,7 @@ namespace Ecuflash
             var kwp = new KWP2000Interface(LogStatus);
             HookPrompts(kwp);
             kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
             if (!kwp.ReadObdStoredDtcs(out IReadOnlyList<ushort> codes))
             {
                 Error("Reading ECU DTCs failed.");
@@ -3211,7 +3217,15 @@ namespace Ecuflash
 
             if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
             {
-                WritePercent(slowInitPercent, slowInitPercent >= 100);
+                if (slowInitPercent >= 100)
+                {
+                    WriteRewritten("Address byte sent.", true);
+                }
+                else
+                {
+                    WriteRewritten("Address byte " + slowInitPercent + "%", false);
+                }
+
                 return;
             }
 

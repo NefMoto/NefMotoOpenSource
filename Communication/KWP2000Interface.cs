@@ -773,24 +773,51 @@ namespace Communication
             OddParityBit = 0x80//only used when key byte comes from slow init I believe
         }
 
-        protected static bool IsKeyByte1ValidKWP2000(byte keyByte1, bool validateParity)
+        internal static bool KeyByteHasOddParity(byte keyByte)
         {
-            byte numSetBits = 0;
-            for (int x = 0; x < 8; x++)
+            int setBits = 0;
+            for (int bit = 0; bit < 8; bit++)
             {
-                if ((keyByte1 & (1 << x)) != 0)
+                if ((keyByte & (1 << bit)) != 0)
                 {
-                    numSetBits++;
+                    setBits++;
                 }
             }
 
-            if (validateParity)
+            return (setBits % 2) != 0;
+        }
+
+        internal static byte KeyByteWithOddParity(byte keyByte)
+        {
+            if (KeyByteHasOddParity(keyByte))
             {
-                //must be odd parity
-                if (numSetBits % 2 == 0)
-                {
-                    return false;
-                }
+                return keyByte;
+            }
+
+            return (byte)(keyByte ^ (byte)KeyByte2.OddParityBit);
+        }
+
+        // A 10400 frame of the KWP1281 pair is still 9600, even when the parity bit landed.
+        internal static bool SlowInitListenBaudIs9600(uint baud, byte rawKey1, byte rawKey2)
+        {
+            if (baud != (uint)KWP2000BaudRates.BAUD_10400)
+            {
+                return false;
+            }
+
+            if (((rawKey1 & 0x7F) == KWP_1281_PROTOCOL_KEY_BYTE_1) && ((rawKey2 & 0x7F) == KWP_1281_PROTOCOL_KEY_BYTE_2))
+            {
+                return true;
+            }
+
+            return !KeyByteHasOddParity(rawKey2);
+        }
+
+        protected static bool IsKeyByte1ValidKWP2000(byte keyByte1, bool validateParity)
+        {
+            if (validateParity && !KeyByteHasOddParity(keyByte1))
+            {
+                return false;
             }
 
             //always one bit must be one
@@ -822,25 +849,7 @@ namespace Communication
 
         protected static bool IsKeyByte2ValidKWP2000(byte keyByte2, bool validateParity)
         {
-            byte numSetBits = 0;
-            for (int x = 0; x < 8; x++)
-            {
-                if ((keyByte2 & (1 << x)) != 0)
-                {
-                    numSetBits++;
-                }
-            }
-
-            if (validateParity)
-            {
-                //must be odd parity
-                if (numSetBits % 2 == 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return !validateParity || KeyByteHasOddParity(keyByte2);
         }
 
         public bool IsLengthInfoInFormatByteSupported()
@@ -973,6 +982,11 @@ namespace Communication
         public bool StandardSessionNoted
         {
             get { return mStandardSessionCode.HasValue; }
+        }
+
+        public byte? StandardSessionCode
+        {
+            get { return mStandardSessionCode; }
         }
 
         public bool StandardSessionProbed
@@ -1156,13 +1170,13 @@ namespace Communication
 
         public static string SlowInitPercentMessage(int percent)
         {
-            return "Slow init " + percent + "%.";
+            return "Address byte " + percent + "%.";
         }
 
         public static bool TryParseSlowInitPercent(string message, out int percent)
         {
             percent = 0;
-            const string prefix = "Slow init ";
+            const string prefix = "Address byte ";
             if (string.IsNullOrEmpty(message) || !message.StartsWith(prefix, StringComparison.Ordinal) || !message.EndsWith("%.", StringComparison.Ordinal))
             {
                 return false;
@@ -1502,6 +1516,7 @@ namespace Communication
         protected internal Stopwatch mP3TesterRequestTimeOut;
         protected Stopwatch mDisconnectTimeOut;
         protected uint mNumConnectionAttemptsRemaining = 0;
+        string mSlowInitFailure;
         private readonly Stopwatch mFastInitRequestSentWatch = new Stopwatch();
 
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2191,6 +2206,14 @@ namespace Communication
             return false;
         }
 
+        void NoteSlowInitFailure(string reason)
+        {
+            if (mSlowInitFailure == null)
+            {
+                mSlowInitFailure = reason;
+            }
+        }
+
         protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true, uint syncReadTimeoutMs = 0, bool reportPercent = true)
         {
             uint PRIMARY_SLOW_INIT_BAUD_RATE = listenBaud;
@@ -2198,9 +2221,11 @@ namespace Communication
 
             bool result = false;
             keyByte1 = 0; keyByte2 = 0;
+            mSlowInitFailure = null;
 
             if (mCommunicationDevice == null)
             {
+                NoteSlowInitFailure("The device was not open.");
                 return false;
             }
 
@@ -2237,6 +2262,7 @@ namespace Communication
 
                     if (!sentSlowInitAddress)
                     {
+                        NoteSlowInitFailure("The address byte was not sent.");
                         DisplayStatusMessage("Slow init: address send failed via " + addressSendPath + ".", StatusMessageType.LOG);
                     }
 
@@ -2270,10 +2296,34 @@ namespace Communication
                             LogSlowInitRxQueue("after echo discard");
                         }
 
-                        // Read ECU sync byte (0x55) — separate read so we block up to W1Max for ECU response
+                        // FTDI Read returns before the byte arrives. CH340 Read waits out the timeout.
+                        // Stay at the listen baud until a byte arrives or the window ends.
                         byte[] syncByte = new byte[1];
                         uint numSyncBytesRead = 0;
-                        bool readSuccess = mCommunicationDevice.Read(syncByte, 1, ref numSyncBytesRead, syncReadTimeoutMs);
+                        bool readSuccess = false;
+                        Stopwatch syncWait = Stopwatch.StartNew();
+                        while (syncWait.ElapsedMilliseconds <= syncReadTimeoutMs)
+                        {
+                            long elapsed = syncWait.ElapsedMilliseconds;
+                            uint remain = (uint)(syncReadTimeoutMs - elapsed);
+                            if (remain == 0)
+                            {
+                                remain = 1;
+                            }
+
+                            uint got = 0;
+                            readSuccess = mCommunicationDevice.Read(syncByte, 1, ref got, remain);
+                            if (!readSuccess || (got > 0))
+                            {
+                                numSyncBytesRead = got;
+                                break;
+                            }
+
+                            if (syncWait.ElapsedMilliseconds == elapsed)
+                            {
+                                Thread.Sleep(1);
+                            }
+                        }
 
                         DisplayStatusMessage("Slow init sync read: success=" + readSuccess
                             + ", requested=1, read=" + numSyncBytesRead
@@ -2300,6 +2350,7 @@ namespace Communication
                             {
                                 if (!guessBaud)
                                 {
+                                    NoteSlowInitFailure("Sync byte was 0x" + syncByte[0].ToString("X2") + ", not 0x55.");
                                     DisplayStatusMessage("Slow init sync byte 0x" + syncByte[0].ToString("X2")
                                         + " was not 0x55 at " + currentBaudRate + " baud.", StatusMessageType.LOG);
                                     readSyncByte = false;
@@ -2316,6 +2367,7 @@ namespace Communication
 
                                     if (!success)
                                     {
+                                        NoteSlowInitFailure("The baud was not changed.");
                                         DisplayStatusMessage("Failed to set new baud rate based on sync byte.", StatusMessageType.LOG);
                                         readSyncByte = false;
                                     }
@@ -2329,6 +2381,7 @@ namespace Communication
                         else if (!guessBaud)
                         {
                             readSyncByte = false;
+                            NoteSlowInitFailure("The sync byte was not read.");
                             DisplayStatusMessage("Failed to read sync byte at " + currentBaudRate + " baud (readSuccess=" + readSuccess
                                 + ", read=" + numSyncBytesRead + ").", StatusMessageType.LOG);
                             LogSlowInitRxQueue("after failed sync read");
@@ -2348,6 +2401,7 @@ namespace Communication
 
                             if (!success)
                             {
+                                NoteSlowInitFailure("The baud was not changed.");
                                 DisplayStatusMessage("Failed to set new baud rate based on sync byte.", StatusMessageType.LOG);
                                 readSyncByte = false;
                             }
@@ -2407,8 +2461,25 @@ namespace Communication
                                     // (issue #95 / #76 DisplayStatusMessage can exceed W4Max on a loaded host).
                                     success &= mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
 
+                                    byte lastKeyByte = keyBytes[keyBytes.Count - 1];
+                                    bool framedAt9600 = false;
+                                    if (success && SlowInitListenBaudIs9600(currentBaudRate, keyBytes[0], lastKeyByte))
+                                    {
+                                        if (mCommunicationDevice.SetBaudRate(SECONDARY_SLOW_INIT_BAUD_RATE))
+                                        {
+                                            currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
+                                            lastKeyByte = KeyByteWithOddParity(lastKeyByte);
+                                            keyBytes[keyBytes.Count - 1] = lastKeyByte;
+                                            framedAt9600 = true;
+                                        }
+                                        else
+                                        {
+                                            success = false;
+                                        }
+                                    }
+
                                     byte[] keyByteComp = new byte[1];
-                                    keyByteComp[0] = (byte)~keyBytes[keyBytes.Count - 1];
+                                    keyByteComp[0] = (byte)~lastKeyByte;
 
                                     while (watch.ElapsedMilliseconds < (uint)SlowInitConnectionTiming.W4Min) ;//busy loop
 
@@ -2429,6 +2500,10 @@ namespace Communication
                                         + msAtKeyByteComplementWrite + " ms (W4 "
                                         + (uint)SlowInitConnectionTiming.W4Min + "-"
                                         + (uint)SlowInitConnectionTiming.W4Max + " ms).", StatusMessageType.LOG);
+                                    if (framedAt9600)
+                                    {
+                                        DisplayStatusMessage("10400 framed a 9600 key byte. Session baud is 9600.", StatusMessageType.LOG);
+                                    }
 
                                     if (EnableSlowInitTimingLog)
                                     {
@@ -2457,11 +2532,13 @@ namespace Communication
                                                 }
                                                 else
                                                 {
+                                                    NoteSlowInitFailure("The key byte complement echo did not match.");
                                                     DisplayStatusMessage("Key byte complement echo didn't match.", StatusMessageType.LOG);
                                                 }
                                             }
                                             else
                                             {
+                                                NoteSlowInitFailure("The key byte complement echo was not read.");
                                                 DisplayStatusMessage("Failed to read echo of key byte complement.", StatusMessageType.LOG);
                                             }
                                         }
@@ -2485,11 +2562,13 @@ namespace Communication
                                     }
                                     else
                                     {
+                                        NoteSlowInitFailure("The key byte complement was not sent.");
                                         DisplayStatusMessage("Failed to write key byte complement.", StatusMessageType.LOG);
                                     }
                                 }
                                 else
                                 {
+                                    NoteSlowInitFailure("Key bytes were not read.");
                                     DisplayStatusMessage("Not enough key bytes, read: " + keyBytes.Count
                                         + " at " + currentBaudRate + " baud after "
                                         + watch.ElapsedMilliseconds + " ms.", StatusMessageType.LOG);
@@ -2498,6 +2577,7 @@ namespace Communication
                             }
                             else
                             {
+                                NoteSlowInitFailure("The device was not ready.");
                                 DisplayStatusMessage("Failed to set time outs to read key bytes.", StatusMessageType.LOG);
                             }
                         }
@@ -2506,10 +2586,12 @@ namespace Communication
 //TODO: need to better handle the ftdi status here, multiple errors can send us here depending of if we detect baud rate or not
                             if ((numSyncBytesRead > 0) && (syncByte[0] != 0x55))
                             {
+                                NoteSlowInitFailure("Sync byte was 0x" + syncByte[0].ToString("X2") + ", not 0x55.");
                                 DisplayStatusMessage("Read incorrect sync byte: " + syncByte[0].ToString("X2"), StatusMessageType.LOG);
                             }
                             else
                             {
+                                NoteSlowInitFailure("The sync byte was not read.");
                                 DisplayStatusMessage("Failed to read sync byte. Read " + numSyncBytesRead + " bytes.", StatusMessageType.LOG);
                             }
                         }
@@ -2540,6 +2622,7 @@ namespace Communication
                             if (!success || (numBytesRead != addressComplement.Length) || (addressComplement[0] != (byte)~connectAddress))
                             {
                                 result = false;
+                                NoteSlowInitFailure("The address complement was not read.");
                                 DisplayStatusMessage("Failed to read address complement.", StatusMessageType.LOG);
                             }
                         }
@@ -2552,6 +2635,7 @@ namespace Communication
                 }
                 else
                 {
+                    NoteSlowInitFailure("The device was not ready.");
                     DisplayStatusMessage("Failed to setup " + (mCommunicationDevice?.Type.ToString() ?? "communication") + " device for slow init.", StatusMessageType.LOG);
                 }
 
@@ -3287,8 +3371,14 @@ namespace Communication
         {
             bool slowInitSuccess = false;
             byte keyByte1; byte keyByte2;
+            mSlowInitFailure = null;
 
-            DisplayStatusMessage("Starting slow init connection.", StatusMessageType.PROGRESS);
+            DisplayStatusMessage("Starting slow init connection to 0x" + mConnectAddress.ToString("X2") + ".", StatusMessageType.PROGRESS);
+            uint attempt = NumConnectionAttempts - mNumConnectionAttemptsRemaining;
+            if (attempt > 1)
+            {
+                DisplayStatusMessage("Retrying slow init to 0x" + mConnectAddress.ToString("X2") + ". Attempt " + attempt + " of " + NumConnectionAttempts + ".", StatusMessageType.PROGRESS);
+            }
 
             lock(mCommunicationDevice)
             {
@@ -3298,7 +3388,8 @@ namespace Communication
                     if (!Ch340CommunicationDevice.ApplyKklDtrPulse(mCommunicationDevice)
                         || !Ch340CommunicationDevice.RestoreKwp2000ControlLines(mCommunicationDevice))
                     {
-                        DisplayStatusMessage("Slow init: CH340 KKL DTR setup failed.", StatusMessageType.LOG);
+                        mSlowInitFailure = "CH340 KKL DTR setup failed.";
+                        DisplayStatusMessage(mSlowInitFailure, StatusMessageType.PROGRESS);
                         return false;
                     }
                 }
@@ -3324,12 +3415,12 @@ namespace Communication
                 long overshootMs = WaitUntilElapsedMs(watch, idleTime);
 
                 DisplayStatusMessage("Connecting to address 0x" + mConnectAddress.ToString("X2") + ".", StatusMessageType.USER);
-                slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2, reportPercent: false);
+                slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
                 LogWaitUntilOvershoot("slow-init-idle", idleTime, overshootMs);
 
                 if (slowInitSuccess)
                 {
-                    DisplayStatusMessage("Slow init succeeded.", StatusMessageType.USER);
+                    DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " succeeded.", StatusMessageType.USER);
 
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
@@ -3337,6 +3428,7 @@ namespace Communication
                     if (SlowInitNeedsSecondWake(keyByte1, keyByte2))
                     {
                         DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
+                        DisplayStatusMessage("Reading the KWP1281 greeting.", StatusMessageType.PROGRESS);
                         KWP1281RunShortSession();
 
                         //wait additional time to give the ECU time to switch to KWP2000
@@ -3349,17 +3441,13 @@ namespace Communication
 
                         if (slowInitSuccess)
                         {
-                            DisplayStatusMessage("Slow init succeeded.", StatusMessageType.USER);
+                            DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " succeeded.", StatusMessageType.USER);
                         }
-                        else
+                        else if (mSlowInitFailure == null)
                         {
-                            DisplayStatusMessage("Slow init failed.", StatusMessageType.USER);
+                            mSlowInitFailure = "The second wake was not answered.";
                         }
                     }
-                }
-                else
-                {
-                    DisplayStatusMessage("Slow init failed.", StatusMessageType.USER);
                 }
 
                 byte connectAddressOverride = mConnectAddress;
@@ -3373,11 +3461,11 @@ namespace Communication
                     {
                         // The second wake did not become KWP2000. Hold this session for the calibration and 24C02 reads.
                         // Do not end it, and do not try 0x11.
-                        DisplayStatusMessage("Slow init stayed KWP1281. Holding the session for a calibration read.", StatusMessageType.USER);
+                        DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " stayed KWP1281. Holding the session for a calibration read.", StatusMessageType.USER);
                         KWP1281Block greeting;
                         if (!KWP1281ReadBlock(out greeting))
                         {
-                            DisplayStatusMessage("KWP1281 greeting block was not received.", StatusMessageType.USER);
+                            mSlowInitFailure = "KWP1281 greeting block was not received.";
                             slowInitSuccess = false;
                         }
                         else
@@ -3445,7 +3533,7 @@ namespace Communication
                         }
                         else if (keyByte2 != KWP_1281_PROTOCOL_KEY_BYTE_2)
                         {
-                            DisplayStatusMessage("Invalid KWP2000 key bytes: 0x" + keyByte1.ToString("X2") + " 0x" + keyByte2.ToString("X2"), StatusMessageType.LOG);
+                            mSlowInitFailure = "Invalid KWP2000 key bytes: 0x" + keyByte1.ToString("X2") + " 0x" + keyByte2.ToString("X2") + ".";
                         }
                 }
 
@@ -3453,6 +3541,11 @@ namespace Communication
                 {
                     DisplayStatusMessage("Unknown protocol type defined by second key byte: 0x" + keyByte2.ToString("X2"), StatusMessageType.LOG);
                 }
+            }
+
+            if (!slowInitSuccess)
+            {
+                DisplayStatusMessage(mSlowInitFailure ?? "Slow init was not answered.", StatusMessageType.PROGRESS);
             }
 
             return slowInitSuccess;
@@ -3814,8 +3907,6 @@ connectEndTime = connectStartTime + connectTime + 3;
 
             bool waitingForConnect = false;
 
-            DisplayStatusMessage("Starting fast init connection.", StatusMessageType.USER);
-
             int attempt = (int)(NumConnectionAttempts - mNumConnectionAttemptsRemaining - 1);
             byte target = mConnectAddress;
             if (!FastInitUseConnectAddressOnly && (mConnectAddressMode == KWP2000AddressMode.Physical))
@@ -3823,6 +3914,8 @@ connectEndTime = connectStartTime + connectTime + 3;
                 byte[] targets = new[] { FASTINIT_KWP2000_PHYSICAL_TARGETS[0], mConnectAddress }.Concat(FASTINIT_KWP2000_PHYSICAL_TARGETS).Distinct().ToArray();
                 target = targets[attempt % targets.Length];
             }
+
+            DisplayStatusMessage("Starting fast init connection to 0x" + target.ToString("X2") + ".", StatusMessageType.PROGRESS);
 
             //an unanswered previous attempt left the line idle since its request
             long idleWaitMS = idleTimeMS;
@@ -3914,11 +4007,11 @@ connectEndTime = connectStartTime + connectTime + 3;
 
             if (waitingForConnect)
             {
-                DisplayStatusMessage("Fast init sent, sending start communication request.", StatusMessageType.USER);
+                DisplayStatusMessage("Fast init to 0x" + target.ToString("X2") + " sent, sending start communication request.", StatusMessageType.USER);
             }
             else
             {
-                DisplayStatusMessage("Fast init failed.", StatusMessageType.USER);
+                DisplayStatusMessage("Fast init to 0x" + target.ToString("X2") + " failed.", StatusMessageType.USER);
             }
 
             return waitingForConnect;
