@@ -1566,7 +1566,7 @@ namespace ECUFlasher
                         var kwpViewModel = App.CommInterfaceViewModel as KWP2000Interface_ViewModel;
                         if ((kwpViewModel != null) && kwpViewModel.BlocksMe7Commands())
                         {
-                            reasonsDisabled.Add("Logging is for ME7.");
+                            reasonsDisabled.Add("Did not detect ME7.");
                             result = false;
                         }
 

@@ -20,7 +20,7 @@ M5.9.2 does not use Boot Mode. This screen is the C167 bootstrap loader. M5.9.2 
 
 Use **KWP2000**. Pin 43 selects which session the ECU answers.
 
-- **Full Write** needs pin 43 at +12 V. It sends the loaded file only after `10 81` is refused with `7F 10 12`. The same key bytes on an ME7 stay on the ME7 writer.
+- **Full Write** is the ME7 writer unless the loaded file ident contains `/1/M3.8` or `/1/M5.9`. That file skips the ME7 layout. The open session closes without `0x82`, then one fast init at `0x11`. The speed byte `0x50` goes out before the key, and the write erases. A `7F 10 12` reply does not select the writer.
 - **Read Calibration** needs pin 43 off +12 V. The held KWP1281 session copies `0x0000`-`0xBFFF` (49152 bytes). That is the calibration, not the whole flash.
 - **Write Calibration** uses that same session, then a programming session. The wake stays at 10400. The session is 38400 unless the baud is set to 10400 or 9600. It erases and writes only `0x0000`-`0xBFFF`.
 - **Read EEPROM** uses that same read session and copies the 24C02. Pin 43 stays off +12 V. The command is `ecuflash kwp read eeprom --slow FILE`.
@@ -29,9 +29,9 @@ Use **KWP2000**. Pin 43 selects which session the ECU answers.
 
 Pin 43 stays at +12 V for the whole attempt. Set it before you apply power.
 
-- Protocol **KWP2000**, connection method **Fast Init**. The connect-bar baud selects the speed byte.
-- Connect. An OTP-boot connect says `OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.` That line is the `7F 10 12` reply, not the key bytes by themselves.
-- **Full Write** sends the loaded file. Let it run. Tester present is not sent, and the app does not close this session on its own.
+- Protocol **KWP2000**. **Full Write** closes the open session without `0x82` and fast-inits `0x11` only. The speed byte is `10 85 50`, sent before the key. The session is 38400.
+- Connect stays the ME7 session. Tester present stays on. A `7F 10 12` reply does not change that.
+- **Full Write** uses the loaded file. `/1/M3.8` or `/1/M5.9` in the ident erases from 0 through the end of the file and writes it. Sending the key and then `10 85` does not write. Any other file is the ME7 writer.
 - **Read DTCs** and **Clear DTCs** need the read session, pin 43 off +12 V. They are blocked on the OTP boot.
 
 ### If the write fails

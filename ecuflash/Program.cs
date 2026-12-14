@@ -146,10 +146,14 @@ namespace Ecuflash
                 }
 
                 image = File.ReadAllBytes(request.InputPath);
+                request.M38M59FileLength = image.Length;
             }
 
             MemoryLayout? layout = null;
-            if (request.Kwp && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
+            bool m38m59 = request.Kwp && !request.Read && !request.Diff && !request.Cal && !request.HeldEeprom
+                && M38M59.Matches(image);
+            request.M38M59File = m38m59;
+            if (request.Kwp && !m38m59 && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
             {
                 if (!TryLoadKwpLayout(request, image, out layout))
                 {
@@ -169,12 +173,100 @@ namespace Ecuflash
                 return selectStatus;
             }
 
+            if (request.M38M59File)
+            {
+                return RunM38M59(request, device, image);
+            }
+
             if (request.Kwp)
             {
                 return RunKwp(request, device, layout, image);
             }
 
             return RunBootmode(request, device, image);
+        }
+
+        static int RunM38M59(Request request, DeviceInfo device, byte[]? image)
+        {
+            if ((image == null) || (image.Length == 0))
+            {
+                Error("The file was not read. No speed byte was sent.");
+                return 2;
+            }
+
+            Progress("Fast init 0x11. The speed byte is sent before the key. Erase follows an accepted byte.");
+            foreach (DeviceInfo candidate in OpenCandidates(device))
+            {
+                int status = M38M59Once(candidate, image, request.Slow, out bool opened);
+                if (opened)
+                {
+                    return status;
+                }
+            }
+
+            Error("Fast init did not start. No speed byte was sent.");
+            return 1;
+        }
+
+        static int M38M59Once(DeviceInfo device, byte[] image, bool slowSpeed, out bool opened)
+        {
+            opened = false;
+            Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
+            var kwp = new KWP2000Interface(LogStatus);
+            HookPrompts(kwp);
+            using var connected = new ManualResetEvent(false);
+            using var terminated = new ManualResetEvent(false);
+            WatchConnection(kwp, connected, terminated);
+            kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
+            kwp.FastInitUseConnectAddressOnly = true;
+            bool started = kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS);
+            if (!started)
+            {
+                opened = kwp.IsDeviceOpen();
+                if (opened)
+                {
+                    Error("Fast init did not start. No speed byte was sent.");
+                }
+
+                return 1;
+            }
+
+            opened = true;
+            var until = DateTime.UtcNow.AddSeconds(60);
+            bool up = false;
+            while (DateTime.UtcNow < until)
+            {
+                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    up = true;
+                    break;
+                }
+
+                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                {
+                    break;
+                }
+            }
+
+            if (!up)
+            {
+                Error("Fast init was not answered. No speed byte was sent.");
+                ReleaseKwp(kwp, terminated);
+                return 1;
+            }
+
+            uint baud = slowSpeed ? (uint)KWP2000BaudRates.BAUD_10400 : FirstWakeFlashCodec.DefaultProgrammingBaud;
+            var operation = new FirstWakeFlashOperation(kwp, image, baud);
+            bool success = WaitForOperation(operation, "Writing ECU flash memory.", () => ReleaseKwp(kwp, terminated));
+            if (!string.IsNullOrEmpty(operation.ResultText))
+            {
+                Progress(operation.ResultText);
+            }
+
+            ReleaseKwp(kwp, terminated);
+            return success ? 0 : 1;
         }
 
         static int RunInfo(Request request)
@@ -646,30 +738,6 @@ namespace Ecuflash
                 if (!probed)
                 {
                     Error(request.DtcClear ? "Clearing ECU diagnostic information failed." : "Reading all ECU DTCs failed.");
-                    return 1;
-                }
-
-                if (kwp.IsFirstWakeKWP2000())
-                {
-                    if (request.DtcClear)
-                    {
-                        var openClear = new OpenSessionDtcOperation(kwp, true);
-                        bool openCleared = WaitForOperation(openClear, "Clearing ECU diagnostic information.", () => ReleaseKwp(kwp, terminated));
-                        EmitOutcome(openCleared,
-                            openCleared
-                                ? "Clearing ECU diagnostic information succeeded."
-                                : "Clearing ECU diagnostic information failed.");
-                        return openCleared ? 0 : 1;
-                    }
-
-                    var openRead = new OpenSessionDtcOperation(kwp, false);
-                    bool openReadOk = WaitForOperation(openRead, "Reading ECU DTCs.", () => ReleaseKwp(kwp, terminated));
-                    if (openReadOk)
-                    {
-                        return FinishDtcRead(openRead.DTCsRead, openRead.ExpectedNumDTCs, request.OutputPath);
-                    }
-
-                    Error("Reading ECU DTCs failed.");
                     return 1;
                 }
 
@@ -1490,22 +1558,6 @@ namespace Ecuflash
                     }
                 }
 
-                if (kwp.IsFirstWakeKWP2000())
-                {
-                    string refusal = KwpFullWrite.OtpFullWriteRefusal(request.Read, request.Diff);
-                    if (refusal != null)
-                    {
-                        Error(refusal);
-                        return 1;
-                    }
-
-                    if (!ConfirmOtpWrite(request, image!))
-                    {
-                        Error("Cancelled. Nothing was erased.");
-                        return 1;
-                    }
-                }
-
                 uint[] baudRates = SessionBaudRates(request.Baud);
                 uint selectedBaud = request.HasBaud ? request.Baud : 0;
                 Operation operation = request.Read
@@ -1780,22 +1832,6 @@ namespace Ecuflash
             return false;
         }
 
-        static bool ConfirmOtpWrite(Request request, byte[] image)
-        {
-            uint baud = FirstWakeFlashCodec.ProgrammingBaud(request.HasBaud ? request.Baud : 0);
-            uint last = (uint)image.Length - 1;
-            Prompt("This erases 0 through 0x" + last.ToString("X") + " and writes " + image.Length + " bytes.");
-            Prompt("The session is " + baud + ".");
-            Prompt("Pin 43 is at +12 V.");
-            if (request.Force)
-            {
-                Prompt("Continuing because --force was passed.");
-                return true;
-            }
-
-            return ReadChoice(UserPromptType.OK_CANCEL) == UserPromptResult.OK;
-        }
-
         static string KwpWriteResult(Operation operation, bool success)
         {
             var firstWake = operation as FirstWakeFlashOperation;
@@ -2002,7 +2038,17 @@ namespace Ecuflash
         static List<string> Checklist(Request request)
         {
             var lines = new List<string>();
-            if (request.Cal && request.Read)
+            if (request.M38M59File)
+            {
+                uint last = (request.M38M59FileLength == 0) ? 0 : (uint)request.M38M59FileLength - 1;
+                lines.Add("Fast init is 0x11. The speed byte is " + (request.Slow ? "0x14." : "0x50.") + " It is sent before the key.");
+                lines.Add(request.Slow
+                    ? "The session is 10400. 10 85 14 is accepted. The erase after that session is ignored. The file is not written."
+                    : "This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes. The session is 38400.");
+                lines.Add("Pin 43 is at +12 V.");
+                lines.Add("The engine is not running.");
+            }
+            else if (request.Cal && request.Read)
             {
                 lines.Add("If you are ready to read, confirm the following things:");
                 lines.Add("1) The engine is not running.");
@@ -2067,7 +2113,7 @@ namespace Ecuflash
                 lines.Add("Note: Some non-standard flash memory chips may prevent writing the flash memory.");
             }
 
-            if (request.Kwp && !request.Cal && !request.HeldEeprom)
+            if (request.Kwp && !request.Cal && !request.HeldEeprom && !request.M38M59File)
             {
                 lines.Add(KWP2000SettingsDefaults.Me75Pin121Hint);
             }
@@ -3197,7 +3243,7 @@ namespace Ecuflash
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
             Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
-            Command(writer, "kwp write full", "Write FILE. A 7F 10 12 connect uses the OTP writer. An accepted 10 81 stays the ME7 writer.");
+            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits 0x11 only, sends 10 85 50 before the key, and erases. --slow selects 10 85 14. That erase is ignored. A layout is not required. Any other file stays the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
             Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
@@ -3414,6 +3460,8 @@ namespace Ecuflash
             public bool LayoutList;
             public bool Info;
             public bool Kwp;
+            public bool M38M59File;
+            public int M38M59FileLength;
             public bool Read;
             public bool Verify;
             public bool Diff;
