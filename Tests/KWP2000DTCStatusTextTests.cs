@@ -45,6 +45,67 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Equal(string.Empty, KWP2000DTCInfo.FormatSetStatusBits(0x00));
         }
+
+        [Theory]
+        [InlineData(0xC415, "U0415")]
+        [InlineData(0xC151, "U0151")]
+        [InlineData(0x0532, "P0532")]
+        [InlineData(0x0538, "P0538")]
+        [InlineData(0x2612, "P2612")]
+        [InlineData(0x0151, "P0151")]
+        [InlineData(0x3FFF, "P3FFF")]
+        [InlineData(0x4000, "C0000")]
+        [InlineData(0x7FFF, "C3FFF")]
+        [InlineData(0x8000, "B0000")]
+        [InlineData(0xBFFF, "B3FFF")]
+        [InlineData(0xC000, "U0000")]
+        [InlineData(0xFFFF, "U3FFF")]
+        public void FormatCode_UsesSaeLetter(int code, string text)
+        {
+            Assert.Equal(text, KWP2000DTCInfo.FormatCode((ushort)code));
+        }
+
+        [Theory]
+        [InlineData(0x0538, true)]
+        [InlineData(0x2612, true)]
+        [InlineData(0xC415, true)]
+        [InlineData(0x0151, true)]
+        [InlineData(0x1649, false)]
+        [InlineData(0x1813, false)]
+        public void IsSaeDefined_FollowsEvenSecondDigit(int code, bool sae)
+        {
+            Assert.Equal(sae, KWP2000DTCInfo.IsSaeDefined((ushort)code));
+        }
+
+        [Fact]
+        public void NameOf_KnownCodes_UseTheStoredTitle()
+        {
+            Assert.Equal(
+                "Invalid Data Received from Anti-Lock Brake System (ABS) Control Module",
+                KWP2000DTCInfo.NameOf(0xC415));
+            Assert.Equal(
+                "Lost Communication with Restraints Control Module (Airbag / SRS)",
+                KWP2000DTCInfo.NameOf(0xC151));
+            Assert.Equal(
+                "O2 Sensor Circuit Bank 2 Sensor 1 Low Voltage",
+                KWP2000DTCInfo.NameOf(0x0151));
+            Assert.Equal(
+                "A/C Evaporator Temperature Sensor Circuit High",
+                KWP2000DTCInfo.NameOf(0x0538));
+            Assert.Equal(
+                "A/C Refrigerant Distribution Valve Control Circuit Low",
+                KWP2000DTCInfo.NameOf(0x2612));
+        }
+
+        [Fact]
+        public void DisplayLine_PrintsU0415For50197()
+        {
+            var info = new KWP2000DTCInfo { DTC = 50197, Status = 104 };
+
+            Assert.Equal(
+                "DTC: U0415 Status: 0x68 Invalid Data Received from Anti-Lock Brake System (ABS) Control Module (inhibited, stored, validated now)",
+                info.DisplayLine());
+        }
     }
 }
 

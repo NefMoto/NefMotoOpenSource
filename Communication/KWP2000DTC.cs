@@ -36,9 +36,27 @@ namespace Communication
             return KWP2000VAGDTCDictionary.DTCStrings.TryGetValue(code, out name) ? name : "Unknown DTC";
         }
 
+        // SAE J2012 bits 15-14: 00 P (0x0-0x3), 01 C (0x4-0x7), 10 B (0x8-0xB), 11 U (0xC-0xF).
+        // Bits 13-12 are the first digit. Digit 0 or 2 (bit 12 clear) is an SAE title. Digit 1 or 3 is manufacturer text.
+        public static bool IsSaeDefined(ushort code)
+        {
+            return (code & 0x1000) == 0;
+        }
+
+        public static string FormatCode(ushort code)
+        {
+            char system = "PCBU"[code >> 14];
+            return system.ToString() + ((code >> 12) & 0x3).ToString("X") + (code & 0x0FFF).ToString("X3");
+        }
+
+        public string Code
+        {
+            get { return FormatCode(DTC); }
+        }
+
         public string DisplayLine()
         {
-            string line = "DTC: P" + DTC.ToString("X4") + " Status: 0x" + Status.ToString("X2") + " " + NameOf(DTC);
+            string line = "DTC: " + Code + " Status: 0x" + Status.ToString("X2") + " " + NameOf(DTC);
             return StatusText.Length == 0 ? line : line + " (" + StatusText + ")";
         }
 
@@ -150,6 +168,7 @@ namespace Communication
             private set;
         }
 
+        // Digits 0 and 2 come from SAE J2012. Digits 1 and 3 need a source that names the control module and ECU family.
         private static void PopulateDictionaryWithVAGCodes()
         {
             DTCStrings.Add(0x0010, "-A- Camshaft Position Actuator Circuit Bank 1 Malfunction");
@@ -328,6 +347,7 @@ namespace Communication
             DTCStrings.Add(0x0531, "A/C Refrigerant Pressure Sensor Circuit Range/Performance");
             DTCStrings.Add(0x0532, "A/C Refrigerant Pressure Sensor Circuit Low Input");
             DTCStrings.Add(0x0533, "A/C Refrigerant Pressure Sensor Circuit High Input");
+            DTCStrings.Add(0x0538, "A/C Evaporator Temperature Sensor Circuit High");
             DTCStrings.Add(0x0551, "Power Steering Pressure Sensor Circuit Range/Performance");
             DTCStrings.Add(0x0560, "System Voltage Malfunction");
             DTCStrings.Add(0x0562, "System Voltage Low Voltage");
@@ -931,6 +951,9 @@ namespace Communication
             DTCStrings.Add(0x1864, "Data Bus Powertrain Missing message from ADR control module");
             DTCStrings.Add(0x1865, "Data Bus Powertrain Missing message from central electronics");
             DTCStrings.Add(0x1866, "Data Bus Powertrain Missing messages");
+            DTCStrings.Add(0x2612, "A/C Refrigerant Distribution Valve Control Circuit Low");
+            DTCStrings.Add(0xC151, "Lost Communication with Restraints Control Module (Airbag / SRS)");
+            DTCStrings.Add(0xC415, "Invalid Data Received from Anti-Lock Brake System (ABS) Control Module");
         }
     }
 }
