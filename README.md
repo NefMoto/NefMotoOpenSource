@@ -65,7 +65,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 
 - **ME7.x** — primary target; full KWP2000 and bootmode. Most flash chips are 29F800BB (1MB) or 29F400BB (512KB). [Flashing](docs/user-guide/flashing.md#layout)
 - **Fast init** — tries several ECU addresses, one per connection attempt ([issue #123](https://github.com/NefMoto/NefMotoOpenSource/issues/123)). Works on the ME7.1 and ME7.5 bench units. An ECU that ignores the first address connects a few seconds later. [Getting started](docs/user-guide/getting-started.md#fast-init), [KWP2000.md](docs/KWP2000.md)
-- **Motronic 5.9.2 (M5.9.x)** — 80C196. Boot Mode does not connect. Use KWP2000. Write needs pin 43 at +12 V. Read needs pin 43 off +12 V. [Bootmode](docs/user-guide/bootmode.md#m592)
+- **M5.9.2** — 80C196. Boot Mode does not connect. Use KWP2000. Write needs pin 43 at +12 V. Read needs pin 43 off +12 V. [Bootmode](docs/user-guide/bootmode.md#m592)
 - **Simos 3.x / EDC15** — bootmode flash (layout auto-detect). [Bootmode](docs/user-guide/bootmode.md)
 - Some ECUs need different connect timing. [Getting started](docs/user-guide/getting-started.md#connect-with-slow-init)
 

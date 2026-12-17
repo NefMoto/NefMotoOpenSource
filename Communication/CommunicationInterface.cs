@@ -835,9 +835,11 @@ namespace Communication
         }
 
         // False means the thread is still inside SendReceiveThread and still owns the device.
+        // The exiting thread clears mSendReceiveThread, so join a local copy.
         protected bool KillSendReceiveThread()
         {
-            if (mSendReceiveThread != null && mSendReceiveThread.IsAlive)
+            Thread thread = mSendReceiveThread;
+            if ((thread != null) && thread.IsAlive)
             {
                 DisplayStatusMessage("Requesting cancellation of send receive thread.", StatusMessageType.LOG);
 
@@ -845,17 +847,21 @@ namespace Communication
                 _cancellationTokenSource?.Cancel();
 
                 // Two seconds. A thread still inside SendReceiveThread keeps the device.
-                if (!mSendReceiveThread.Join(2000))
+                if (!thread.Join(2000))
                 {
                     DisplayStatusMessage("Send receive thread did not exit within timeout. The device stays with that thread.", StatusMessageType.LOG);
                     return false;
                 }
             }
 
-            // The thread has exited.
-            mSendReceiveThread = null;
-            _cancellationTokenSource?.Dispose();
+            if (mSendReceiveThread == thread)
+            {
+                mSendReceiveThread = null;
+            }
+
+            CancellationTokenSource source = _cancellationTokenSource;
             _cancellationTokenSource = null;
+            source?.Dispose();
             return true;
         }
 

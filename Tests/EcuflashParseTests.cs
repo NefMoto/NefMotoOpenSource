@@ -161,7 +161,6 @@ namespace NefMotoOpenSource.Tests
             Assert.True(request.DtcObd);
             Assert.False(request.DtcRead);
             Assert.False(request.DtcClear);
-            Assert.False(request.Fast);
             Assert.Equal(0, request.UsbIndex);
             Assert.Equal("dtcs.txt", request.OutputPath);
         }
@@ -198,7 +197,7 @@ namespace NefMotoOpenSource.Tests
         [Theory]
         [InlineData("bootmode dtc read", "DTC read and clear are KWP commands.")]
         [InlineData("kwp dtc write", "DTC command must be read, obd, or clear.")]
-        [InlineData("kwp dtc obd --fast", "kwp dtc obd does not take --fast.")]
+        [InlineData("kwp dtc obd --fast", "Unknown option --fast.")]
         [InlineData("kwp dtc read -i image.bin", "Unknown option -i.")]
         [InlineData("kwp dtc read --layout 29F800BB", "dtc does not take --layout, --no-verify, or an EEPROM part.")]
         [InlineData("kwp dtc clear dtcs.txt", "dtc clear does not take a file.")]
@@ -364,6 +363,30 @@ namespace NefMotoOpenSource.Tests
         [InlineData("kwp read full -o out.bin", "Unknown option -o.")]
         [InlineData("kwp write full -i image.bin", "Unknown option -i.")]
         public void Flash_read_write_reject_a_bad_command(string command, string expected)
+        {
+            Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
+            Assert.Equal(expected, error);
+        }
+
+        [Fact]
+        public void M3_write_keeps_slow_and_dry_run()
+        {
+            Program.Request slow = Parse("kwp", "write", "full", "--slow", "image.bin");
+            Assert.True(slow.Slow);
+            Assert.False(slow.DryRun);
+
+            Program.Request dry = Parse("kwp", "write", "full", "--dry-run", "image.bin");
+            Assert.True(dry.DryRun);
+            Assert.False(dry.Slow);
+        }
+
+        [Theory]
+        [InlineData("kwp write full --fast image.bin", "Unknown option --fast.")]
+        [InlineData("kwp write full --dry-run --dry-run image.bin", "--dry-run was given twice.")]
+        [InlineData("kwp read full --dry-run out.bin", "--dry-run applies to an M3.8.x/M5.9.2 kwp write full. Nothing was sent.")]
+        [InlineData("kwp timing --fast", "Unknown option --fast.")]
+        [InlineData("kwp timing --dry-run", "kwp timing does not take a file, --slow, --dry-run, --layout, --no-verify, or an EEPROM part.")]
+        public void M3_flags_reject_a_bad_pair(string command, string expected)
         {
             Assert.False(Program.TryParse(command.Split(' '), out _, out string? error));
             Assert.Equal(expected, error);

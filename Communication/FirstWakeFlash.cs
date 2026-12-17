@@ -37,6 +37,12 @@ namespace Communication
     // RequestTimingAfterAccept sends 0x83 0x00 once after an accepted speed
     // byte, then stops. A byte other than 0x14 is sent at its decoded baud.
     // Erase does not start.
+    // On some ECUs, accepting speed byte 0x50 and then stopping enters
+    // speed-byte silence. The baud has moved to 38400. Erase does not have
+    // to start, and the cable does not have to close. The next wake is quiet.
+    // Closing the cable after an accepted 0x14 has entered that silence once.
+    // A dry run stops before the speed byte is sent. A write that accepts
+    // 0x50 continues through erase at 38400.
     public static class FirstWakeFlashCodec
     {
         public const uint FirstWakeFlashPolynomial = 0x18932250;
@@ -179,7 +185,7 @@ namespace Communication
             }
             else if ((copy.Length == 0x20000) || (copy.Length == 0x40000))
             {
-                return "Unmarked image is not an M3.8 or M5.9 flash. Nothing was erased.";
+                return "Unmarked image is not an M3.8.x or M5.9.2 flash. Nothing was erased.";
             }
             else
             {
@@ -776,7 +782,11 @@ namespace Communication
             byte speed = mSessionSpeeds[0];
             uint baud = FirstWakeFlashCodec.BaudForSpeedByte(speed);
             string plan = "speed byte 0x" + speed.ToString("X2") + " (" + baud + "). It has not been sent.";
-            if (mWrite)
+            if (mWrite && StopBeforeSpeedByte)
+            {
+                DisplayStatusMessage("Dry run started. " + plan + " Erase does not start.", StatusMessageType.USER);
+            }
+            else if (mWrite)
             {
                 DisplayStatusMessage("Full write started. " + plan + " Erase follows an accepted byte.", StatusMessageType.USER);
             }
@@ -919,7 +929,7 @@ namespace Communication
                     {
                         mIdentRetried |= 1 << mIdent;
                         mResumeIdent = true;
-                        DisplayStatusMessage("1A 0x95 got no reply. Fast init to 0x11 again. The speed byte has not been sent.", StatusMessageType.USER);
+                        DisplayStatusMessage("1A 0x95 got no reply. Waking again. The speed byte has not been sent.", StatusMessageType.USER);
                         mStep = Step.Wake;
                         KWP2000CommInterface.RequestFirstWakeFlashWake(WakeFinished);
                         return;
@@ -1278,6 +1288,14 @@ namespace Communication
             }
 
             DisplayStatusMessage("OK. Idents finished. The speed byte has not been sent.", StatusMessageType.USER);
+            if (!mProbe && StopBeforeSpeedByte)
+            {
+                ResultText = "Idents finished. The speed byte was not sent. Erase did not start.";
+                DisplayStatusMessage(ResultText, StatusMessageType.USER);
+                ActionCompleted(true);
+                return;
+            }
+
             if (mProbe && BeforeKey && (InsteadOfSpeedByte != null) && (InsteadOfSpeedByte.Length > 0))
             {
                 DisplayStatusMessage("The request goes out before the key.", StatusMessageType.USER);

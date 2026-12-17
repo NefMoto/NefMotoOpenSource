@@ -75,6 +75,11 @@ namespace Ecuflash
 
             if (!TryParse(args, out Request? request, out string? error))
             {
+                if (HasVerbose(args))
+                {
+                    Err("ecuflash " + VersionText());
+                }
+
                 if (!string.IsNullOrEmpty(error))
                 {
                     Error("ecuflash: " + error);
@@ -86,6 +91,10 @@ namespace Ecuflash
 
             Verbosity = request!.Verbosity;
             DebugTrace = request.Debug;
+            if (Verbosity > 0)
+            {
+                Err("ecuflash " + VersionText());
+            }
             if (request.UsbList)
             {
                 return ListUsb();
@@ -168,7 +177,7 @@ namespace Ecuflash
 
             if (request.Kwp && request.Diff && !request.Read && M38M59.Matches(image))
             {
-                Error("Diff write does not apply to an M3/M5 file. Nothing was sent.");
+                Error("Diff write does not apply to an M3.8.x/M5.9.2 file. Nothing was sent.");
                 return 1;
             }
 
@@ -176,9 +185,9 @@ namespace Ecuflash
             bool m38m59 = request.Kwp && !request.Read && !request.Diff && !request.Cal && !request.HeldEeprom
                 && M38M59.Matches(image);
             request.M38M59File = m38m59;
-            if (m38m59 && request.Slow)
+            if (request.DryRun && !m38m59)
             {
-                Error("An M3/M5 write fast-inits 0x11. --slow does not apply. Pass --baud 10400 for session 10400.");
+                Error("--dry-run applies to an M3.8.x/M5.9.2 kwp write full. Nothing was sent.");
                 return 1;
             }
 
@@ -224,78 +233,126 @@ namespace Ecuflash
             }
 
             uint selected = request.HasBaud ? request.Baud : 0;
-            Progress("Fast init 0x11. " + FirstWakeFlashCodec.SessionText(selected) + ".");
+            Progress(M38M59Wake.Line(request.Slow, selected) + (request.DryRun ? " The speed byte is not sent." : ""));
             foreach (DeviceInfo candidate in OpenCandidates(device))
             {
-                int status = M38M59Once(candidate, image, FirstWakeFlashCodec.ProgrammingBaud(selected), out bool opened);
+                int status = M38M59Once(request, candidate, image, FirstWakeFlashCodec.ProgrammingBaud(selected), out bool opened);
                 if (opened)
                 {
                     return status;
                 }
             }
 
-            Error("Fast init did not start. No speed byte was sent.");
+            Error("Init did not start. No speed byte was sent.");
             return 1;
         }
 
-        static int M38M59Once(DeviceInfo device, byte[] image, uint baud, out bool opened)
+        static int M38M59Once(Request request, DeviceInfo device, byte[] image, uint baud, out bool opened)
         {
             opened = false;
-            Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
+            bool slow = request.Slow;
+            string method = slow ? "Slow" : "Fast";
             var kwp = new KWP2000Interface(LogStatus);
             HookPrompts(kwp);
             using var connected = new ManualResetEvent(false);
             using var terminated = new ManualResetEvent(false);
             WatchConnection(kwp, connected, terminated);
             kwp.SelectedDeviceInfo = device;
-            kwp.NumConnectionAttempts = 1;
-            kwp.FastInitUseConnectAddressOnly = true;
-            bool started = kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS);
-            if (!started)
+            byte[] addresses = M38M59Wake.Addresses;
+            for (int i = 0; i < addresses.Length; i++)
             {
-                opened = kwp.IsDeviceOpen();
-                if (opened)
+                byte address = addresses[i];
+                if ((i > 0) && !WaitForSendThread(kwp))
                 {
-                    Error("Fast init did not start. No speed byte was sent.");
+                    Error("Init did not start. No speed byte was sent.");
+                    return 1;
                 }
 
-                return 1;
-            }
-
-            opened = true;
-            var until = DateTime.UtcNow.AddSeconds(60);
-            bool up = false;
-            while (DateTime.UtcNow < until)
-            {
-                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                connected.Reset();
+                terminated.Reset();
+                Log(1, "Opening " + OpenLabel(device) + ". " + method + " init address 0x" + address.ToString("X2") + ".");
+                if (!M38M59Wake.Start(kwp, slow, address))
                 {
-                    up = true;
-                    break;
+                    opened = kwp.IsDeviceOpen();
+                    if (opened)
+                    {
+                        Error("Init did not start. No speed byte was sent.");
+                    }
+
+                    return 1;
                 }
 
-                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
-                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                opened = true;
+                var until = DateTime.UtcNow.AddSeconds(slow ? 120 : 60);
+                bool up = false;
+                while (DateTime.UtcNow < until)
                 {
-                    break;
-                }
-            }
+                    if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                    {
+                        up = true;
+                        break;
+                    }
 
-            if (!up)
-            {
-                Error("Fast init was not answered. No speed byte was sent.");
+                    int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                    if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                    {
+                        break;
+                    }
+                }
+
+                if (!up)
+                {
+                    bool ended = kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.CommunicationTerminated;
+                    if (ended && ((i + 1) < addresses.Length))
+                    {
+                        Progress("0x" + address.ToString("X2") + " was silent. Trying 0x" + addresses[i + 1].ToString("X2") + ".");
+                        continue;
+                    }
+
+                    Error(ended
+                        ? "Both addresses were silent. No speed byte was sent."
+                        : "The wake was not answered. No speed byte was sent.");
+                    ReleaseKwp(kwp, terminated);
+                    return 1;
+                }
+
+                if (M38M59Wake.IsKwp1281(kwp))
+                {
+                    Error("Pin 43 is off. No speed byte was sent.");
+                    ReleaseKwp(kwp, terminated);
+                    return 1;
+                }
+
+                var operation = new FirstWakeFlashOperation(kwp, image, baud);
+                if (request.DryRun)
+                {
+                    operation.StopBeforeSpeedByte();
+                }
+
+                string label = request.DryRun ? "Reading idents." : "Writing ECU flash memory.";
+                bool success = WaitForOperation(operation, label, () => ReleaseKwp(kwp, terminated));
+                if (!string.IsNullOrEmpty(operation.ResultText))
+                {
+                    Progress(operation.ResultText);
+                }
+
                 ReleaseKwp(kwp, terminated);
-                return 1;
+                return success ? 0 : 1;
             }
 
-            var operation = new FirstWakeFlashOperation(kwp, image, baud);
-            bool success = WaitForOperation(operation, "Writing ECU flash memory.", () => ReleaseKwp(kwp, terminated));
-            if (!string.IsNullOrEmpty(operation.ResultText))
+            Error("Both addresses were silent. No speed byte was sent.");
+            return 1;
+        }
+
+        static bool WaitForSendThread(KWP2000Interface kwp)
+        {
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (kwp.IsSendReceiveThreadRunning() && (DateTime.UtcNow < until))
             {
-                Progress(operation.ResultText);
+                Thread.Sleep(50);
             }
 
-            ReleaseKwp(kwp, terminated);
-            return success ? 0 : 1;
+            return !kwp.IsSendReceiveThreadRunning();
         }
 
         static int RunInfo(Request request)
@@ -2123,8 +2180,11 @@ namespace Ecuflash
             if (request.M38M59File)
             {
                 uint last = (request.M38M59FileLength == 0) ? 0 : (uint)request.M38M59FileLength - 1;
-                lines.Add("Fast init is 0x11. " + FirstWakeFlashCodec.SessionText(request.HasBaud ? request.Baud : 0) + ".");
-                lines.Add("This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes.");
+                uint selected = request.HasBaud ? request.Baud : 0;
+                lines.Add(M38M59Wake.Line(request.Slow, selected));
+                lines.Add(request.DryRun
+                    ? "Idents are read. The speed byte is not sent. Erase does not start."
+                    : "This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes.");
                 lines.Add("Pin 43 is at +12 V.");
                 lines.Add("The engine is not running.");
             }
@@ -2666,15 +2726,15 @@ namespace Ecuflash
                     continue;
                 }
 
-                if (arg == "--fast")
+                if (arg == "--dry-run")
                 {
-                    if (request.Fast)
+                    if (request.DryRun)
                     {
-                        error = "--fast was given twice.";
+                        error = "--dry-run was given twice.";
                         return false;
                     }
 
-                    request.Fast = true;
+                    request.DryRun = true;
                     continue;
                 }
 
@@ -3040,12 +3100,6 @@ namespace Ecuflash
                 return false;
             }
 
-            if (obd && request.Fast)
-            {
-                error = "kwp dtc obd does not take --fast.";
-                return false;
-            }
-
             if ((request.LayoutName != null) || request.NoVerify || (request.EepromPart != null))
             {
                 error = "dtc does not take --layout, --no-verify, or an EEPROM part.";
@@ -3172,6 +3226,13 @@ namespace Ecuflash
                 return false;
             }
 
+            bool writeFull = request.Kwp && !request.Read && !request.Diff && !request.Cal && !request.HeldEeprom && !request.OnChip;
+            if (request.DryRun && !writeFull)
+            {
+                error = "--dry-run applies to an M3.8.x/M5.9.2 kwp write full. Nothing was sent.";
+                return false;
+            }
+
             error = null;
             return true;
         }
@@ -3261,9 +3322,9 @@ namespace Ecuflash
                 return false;
             }
 
-            if ((Trailing(positionals, 2).Count != 0) || request.Slow || request.NoVerify || (request.LayoutName != null) || (request.EepromPart != null))
+            if ((Trailing(positionals, 2).Count != 0) || request.Slow || request.DryRun || request.NoVerify || (request.LayoutName != null) || (request.EepromPart != null))
             {
-                error = "kwp timing does not take a file, --slow, --layout, --no-verify, or an EEPROM part.";
+                error = "kwp timing does not take a file, --slow, --dry-run, --layout, --no-verify, or an EEPROM part.";
                 return false;
             }
 
@@ -3312,6 +3373,7 @@ namespace Ecuflash
                 || request.HasBaud
                 || request.UsbIndex.HasValue
                 || request.Slow
+                || request.DryRun
                 || request.NoVerify
                 || request.Force;
         }
@@ -3366,9 +3428,9 @@ namespace Ecuflash
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
             Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
-            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits 0x11 only, sends 10 85 50 before the key, and erases. --baud 10400 or 9600 selects 10 85 14. A layout is not required. Any other file stays the ME7 writer.");
+            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits unless --slow, tries 0x11 then 0x01, sends the speed byte before the key, and erases. --baud 10400 or 9600 selects 0x14. --dry-run stops after the idents. A layout is not required. Any other file uses the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
-            Command(writer, "kwp write diff", "Write sectors that differ from FILE. An M3/M5 file is refused.");
+            Command(writer, "kwp write diff", "Write sectors that differ from FILE. An M3.8.x/M5.9.2 file is refused.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
             Command(writer, "bootmode read onchip", "Read on-chip flash to LOW and HIGH. The length follows IDMEM.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
@@ -3382,8 +3444,9 @@ namespace Ecuflash
             Option(writer, "-d, --debug", "print TRACE protocol detail on stderr");
             Option(writer, "--layout [NAME]", "layout basename or 1m, 512k, 256k; no NAME lists them");
             Option(writer, "--usb N", "device index from usb; the first free device is used if omitted");
-            Option(writer, "--baud RATE", "KWP session baud, the boot-mode baud, or the M3/M5 speed byte");
-            Option(writer, "--slow", "KWP slow init; fast init is the default. An M3/M5 write does not use it");
+            Option(writer, "--baud RATE", "KWP session baud, the boot-mode baud, or the M3.8.x/M5.9.2 speed byte");
+            Option(writer, "--slow", "KWP slow init. Fast init is the default. The speed byte still comes from --baud");
+            Option(writer, "--dry-run", "M3.8.x/M5.9.2 kwp write full wakes, reads the idents, and closes before the speed byte");
             Option(writer, "--no-verify", "match clearing Verify Read or Verify Write");
             Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part. No flag reads the chip and chooses. A flag forces that part: 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
@@ -3397,7 +3460,7 @@ namespace Ecuflash
             writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip.");
             writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
             writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
-            writer.WriteLine("An M3/M5 kwp write full uses that same rule. No --baud is 38400. --slow does not apply.");
+            writer.WriteLine("An M3.8.x/M5.9.2 kwp write full uses that same speed byte. With no --baud the byte is 0x50 at 38400. --slow chooses slow init.");
             writer.WriteLine("Other KWP commands default to 124800, the highest listed rate that does not exceed --baud.");
             writer.WriteLine("KWP baud list: 124800, 52800, 38400, 10400, 9600. Boot mode defaults to 57600.");
         }
@@ -3421,6 +3484,19 @@ namespace Ecuflash
             }
 
             writer.WriteLine(prefix.PadRight(column) + text);
+        }
+
+        static bool HasVerbose(string[] args)
+        {
+            foreach (string arg in args)
+            {
+                if ((arg == "--verbose") || ((arg.Length >= 2) && (arg[0] == '-') && arg.Skip(1).All(c => c == 'v')))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         static string VersionText()
@@ -3602,7 +3678,7 @@ namespace Ecuflash
             public bool DtcRead;
             public bool DtcObd;
             public bool DtcClear;
-            public bool Fast;
+            public bool DryRun;
             public bool ImmoOff;
             public bool LockoutClear;
             public bool EepromRead;

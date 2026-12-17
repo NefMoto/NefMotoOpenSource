@@ -4,7 +4,7 @@ The application firmware picks the slow-init and fast-init address. The connect 
 
 ## Slow init
 
-The 5-baud receiver samples the K-line RX pin (P3.11) against timer T4, takes a start bit plus 8 bit times, and compares the whole byte with an address table. Parity is not checked, so bit 7 must be 0 ([issue #125](https://github.com/NefMoto/NefMotoOpenSource/issues/125)).
+The 5-baud receiver samples the K-line RX pin (P3.11) against timer T4, takes a start bit plus 8 bit times, and compares the whole byte with an address table. The receiver skips the parity bit, so bit 7 must be 0 ([issue #125](https://github.com/NefMoto/NefMotoOpenSource/issues/125)).
 
 The table has 30-byte entries:
 
@@ -30,7 +30,7 @@ Two table shapes:
 - `0x01` is KWP1281 (keys `01 8A`) and `0x11` is KWP2000 (keys `EF 8F`). `0x33` is the OBD entry, also gated by a coding word.
 - `0x01` is KWP2000 directly. There is no `0x11` entry.
 
-Logged KWP2000 keys are `6F` `0F` on ME7 and on the M5.9.2 OTP boot. Calibration-string detection is fragile. The calibration block in the flash file is not an OTP ident. Some ME7 replies contain no family name. The same engine text appears on ME7 and on M5.9.2. A KWP connect stays the ME7 writer. `7F 10 12` does not select the speed-byte writer ([M5.9.2](M5.9.2.md)).
+Logged KWP2000 keys are `6F` `0F` on ME7 and on the M5.9.2 OTP boot. The calibration string in the flash file is a weak way to tell them apart. That block is not an OTP ident. Some ME7 replies contain no family name, and the same engine text appears on both. A KWP connect uses the ME7 writer. A `7F 10 12` reply stays on that session ([M5.9.2](M5.9.2.md)).
 
 ### KWP1281 then KWP2000 on `0x01`
 
@@ -41,7 +41,7 @@ Only the first shape. This is the path the tool takes with **Connect address** `
 - Tester sends end of communication (`0x06`). An idle counter starts.
 - A second slow init at `0x01`, while the counter is inside its limits and engine speed is 0, answers with the `0x11` entry's keys `EF 8F` and complement `0xFE`.
 
-With the engine running the second `0x01` answers KWP1281 again. The tool holds that session and does not try `0x11`.
+With the engine running the second `0x01` answers KWP1281 again. The tool holds that session. Address `0x11` waits for a later connect.
 
 ## Fast init
 

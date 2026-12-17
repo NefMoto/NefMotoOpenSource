@@ -984,8 +984,8 @@ namespace Communication
         private bool mStandardSessionProbed;
 
 
-        // The transfer wakes at 0x11, then 0x81, before any transfer request.
-        // The wake uses the same init the first-wake KWP2000 connection was opened with.
+        // The transfer wakes at the connected address, then 0x81, before any transfer request.
+        // The wake uses the same init the connection was opened with.
         internal void RequestFirstWakeFlashWake(Action<bool> finished)
         {
             mFirstWakeFlashWakeFinished = finished;
@@ -1226,14 +1226,15 @@ namespace Communication
             return WakeForFirstWakeFlashSlowInit();
         }
 
-        // 25 ms low, 25 ms high, then Start Communication at 0x11. The 0x81 is the wake.
+        // 25 ms low, 25 ms high, then Start Communication at the connected address. The 0x81 is the wake.
         private bool WakeForFirstWakeFlashFastInit()
         {
             long lowTimeTicks = (long)(Stopwatch.Frequency * (25.0 + FastInitLowHighTimeOffsetMS) / 1000.0);
             long highTimeTicks = (long)(Stopwatch.Frequency * (25.0 + FastInitLowHighTimeOffsetMS) / 1000.0);
-            byte target = DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS;
+            byte target = mConnectAddress;
+            string address = target.ToString("X2");
 
-            DisplayStatusMessage("First wake flash: fast init to 0x11.", StatusMessageType.USER);
+            DisplayStatusMessage("First wake flash: fast init to 0x" + address + ".", StatusMessageType.USER);
             WaitForPreviousTesterTimeout();
             ClearMessageBuffers();
             mP1ECUResponseInterByteTimeOut.Reset();
@@ -1290,11 +1291,11 @@ namespace Communication
 
             if (sent)
             {
-                DisplayStatusMessage("OK. Fast init sent start communication to 0x11. The speed byte has not been sent.", StatusMessageType.USER);
+                DisplayStatusMessage("OK. Fast init sent start communication to 0x" + address + ". The speed byte has not been sent.", StatusMessageType.USER);
             }
             else
             {
-                DisplayStatusMessage("FAILURE: fast init at 0x11 was not sent. The speed byte was not sent.", StatusMessageType.USER);
+                DisplayStatusMessage("FAILURE: fast init at 0x" + address + " was not sent. The speed byte was not sent.", StatusMessageType.USER);
             }
 
             return sent;
@@ -1302,7 +1303,9 @@ namespace Communication
 
         private bool WakeForFirstWakeFlashSlowInit()
         {
-            DisplayStatusMessage("First wake flash: slow init to 0x11.", StatusMessageType.USER);
+            byte target = mConnectAddress;
+            string address = target.ToString("X2");
+            DisplayStatusMessage("First wake flash: slow init to 0x" + address + ".", StatusMessageType.USER);
             WaitForPreviousTesterTimeout();
             ClearMessageBuffers();
             mP1ECUResponseInterByteTimeOut.Reset();
@@ -1311,12 +1314,12 @@ namespace Communication
 
             for (int attempt = 1; attempt <= 3; attempt++)
             {
-                DisplayStatusMessage("First wake flash: slow init to 0x11, try " + attempt + ".", StatusMessageType.USER);
+                DisplayStatusMessage("First wake flash: slow init to 0x" + address + ", try " + attempt + ".", StatusMessageType.USER);
                 Thread.Sleep(1000);
 
                 byte keyByte1;
                 byte keyByte2;
-                bool woke = SendSlowInit(DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
+                bool woke = SendSlowInit(target, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
                 if (!woke)
                 {
                     continue;
@@ -1328,15 +1331,15 @@ namespace Communication
                     continue;
                 }
 
-                mConnectAddress = DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS;
+                mConnectAddress = target;
                 SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
-                DisplayStatusMessage("OK. Slow init at 0x11 succeeded. KB1=0x" + keyByte1.ToString("X2") + " KB2=0x" + keyByte2.ToString("X2") + ". The speed byte has not been sent.", StatusMessageType.USER);
+                DisplayStatusMessage("OK. Slow init at 0x" + address + " succeeded. KB1=0x" + keyByte1.ToString("X2") + " KB2=0x" + keyByte2.ToString("X2") + ". The speed byte has not been sent.", StatusMessageType.USER);
                 mP2ECUResponseTimeOut.Start();
                 mP3TesterRequestTimeOut.Start();
                 return true;
             }
 
-            DisplayStatusMessage("FAILURE: slow init at 0x11 did not return KWP2000 key bytes. The speed byte was not sent.", StatusMessageType.USER);
+            DisplayStatusMessage("FAILURE: slow init at 0x" + address + " did not return KWP2000 key bytes. The speed byte was not sent.", StatusMessageType.USER);
             return false;
         }
 

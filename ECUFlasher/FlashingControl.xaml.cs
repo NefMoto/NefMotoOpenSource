@@ -597,6 +597,8 @@ namespace ECUFlasher
         private MemoryLayout mDetectedBootmodeLayout;
         private bool mFlashTypeUndetectedPromptShown;
         private bool mM38M59Wake;
+        private bool mM38M59Slow;
+        private int mM38M59Address;
         private byte[] mM38M59Image;
         private uint mM38M59Attempts;
         private int mM38M59ConnectTries;
@@ -1212,9 +1214,11 @@ namespace ECUFlasher
                 return;
             }
 
+            bool slow = kwp.DesiredConnectionMethod == KWP2000Interface_ViewModel.ConnectionMethod.SlowInit;
+            string line = M38M59Wake.Line(slow, kwp.DesiredBaudRate);
             string body = "Pin 43 is at +12 V.\n"
                 + "The open session closes without 0x82.\n"
-                + "Fast init is 0x11. " + FirstWakeFlashCodec.SessionText(kwp.DesiredBaudRate) + ".\n"
+                + line + "\n"
                 + "This erases 0 through 0x" + (image.Length - 1).ToString("X") + " and writes " + image.Length + " bytes.\n"
                 + "The engine is not running.";
             if (App.DisplayUserPrompt("Confirm Full Write ECU Flash Memory", body, UserPromptType.OK_CANCEL) != UserPromptResult.OK)
@@ -1223,15 +1227,15 @@ namespace ECUFlasher
             }
 
             KWP2000Interface iface = kwp.KWP2000CommInterface;
-            App.DisplayStatusMessage("Fast init 0x11. " + FirstWakeFlashCodec.SessionText(kwp.DesiredBaudRate) + ".", StatusMessageType.PROGRESS);
+            App.DisplayStatusMessage(line, StatusMessageType.PROGRESS);
             iface.ReleaseWithoutStopCommunication();
             // Held true across the wake so the connect ident does not send 10 81 first.
             App.OperationInProgress = true;
             App.PercentOperationComplete = 0.0f;
             mM38M59Image = image;
             mM38M59Attempts = iface.NumConnectionAttempts;
-            iface.NumConnectionAttempts = 1;
-            iface.FastInitUseConnectAddressOnly = true;
+            mM38M59Slow = slow;
+            mM38M59Address = 0;
             mM38M59Wake = true;
             BeginM38M59Connect();
         }
@@ -1274,7 +1278,7 @@ namespace ECUFlasher
                 || (iface.ConnectionStatus != CommunicationInterface.ConnectionStatusType.CommunicationTerminated))
             {
                 mM38M59ConnectTries++;
-                // 40 ticks of 50 ms. Then the fast init does not start.
+                // 40 ticks of 50 ms. Then the init does not start.
                 if (mM38M59ConnectTries < 40)
                 {
                     return;
@@ -1286,7 +1290,8 @@ namespace ECUFlasher
 
             StopM38M59ConnectTimer();
             iface.ConnectionStatusChangedEvent += OnM38M59Wake;
-            if (!iface.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS))
+            byte address = M38M59Wake.Addresses[mM38M59Address];
+            if (!M38M59Wake.Start(iface, mM38M59Slow, address))
             {
                 FailM38M59Connect(iface);
             }
@@ -1300,7 +1305,7 @@ namespace ECUFlasher
             iface.NumConnectionAttempts = mM38M59Attempts;
             iface.FastInitUseConnectAddressOnly = false;
             App.OperationInProgress = false;
-            App.DisplayStatusMessage("Fast init to 0x11 did not start. No speed byte was sent.", StatusMessageType.USER);
+            App.DisplayStatusMessage("Init did not start. No speed byte was sent.", StatusMessageType.USER);
         }
 
         private void OnM38M59Wake(CommunicationInterface comm, CommunicationInterface.ConnectionStatusType status, bool willReconnect)
@@ -1312,6 +1317,19 @@ namespace ECUFlasher
 
             if (status == CommunicationInterface.ConnectionStatusType.Connected)
             {
+                var connected = comm as KWP2000Interface;
+                if ((connected != null) && M38M59Wake.IsKwp1281(connected))
+                {
+                    FinishM38M59Wake(comm);
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        connected.ReleaseWithoutStopCommunication();
+                        App.OperationInProgress = false;
+                        App.DisplayStatusMessage("Pin 43 is off. No speed byte was sent.", StatusMessageType.USER);
+                    }));
+                    return;
+                }
+
                 FinishM38M59Wake(comm);
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(() => { App.OperationInProgress = true; }));
                 byte[] image = mM38M59Image;
@@ -1321,7 +1339,7 @@ namespace ECUFlasher
                     if ((view == null) || (view.KWP2000CommInterface == null) || !view.KWP2000CommInterface.IsConnected())
                     {
                         App.OperationInProgress = false;
-                        App.DisplayStatusMessage("Fast init to 0x11 was not answered. No speed byte was sent.", StatusMessageType.USER);
+                        App.DisplayStatusMessage("The wake was not answered. No speed byte was sent.", StatusMessageType.USER);
                         return;
                     }
 
@@ -1333,11 +1351,26 @@ namespace ECUFlasher
 
             if ((status == CommunicationInterface.ConnectionStatusType.CommunicationTerminated) && !willReconnect)
             {
+                int next = mM38M59Address + 1;
+                if (next < M38M59Wake.Addresses.Length)
+                {
+                    byte missed = M38M59Wake.Addresses[mM38M59Address];
+                    byte coming = M38M59Wake.Addresses[next];
+                    mM38M59Address = next;
+                    comm.ConnectionStatusChangedEvent -= OnM38M59Wake;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        App.DisplayStatusMessage("0x" + missed.ToString("X2") + " was silent. Trying 0x" + coming.ToString("X2") + ".", StatusMessageType.USER);
+                        BeginM38M59Connect();
+                    }));
+                    return;
+                }
+
                 FinishM38M59Wake(comm);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     App.OperationInProgress = false;
-                    App.DisplayStatusMessage("Fast init to 0x11 was not answered. No speed byte was sent.", StatusMessageType.USER);
+                    App.DisplayStatusMessage("Both addresses were silent. No speed byte was sent.", StatusMessageType.USER);
                 }));
             }
         }
@@ -1457,7 +1490,7 @@ namespace ECUFlasher
             byte[] image = (FlashMemoryImage != null) ? FlashMemoryImage.RawData : null;
             if (M38M59.Matches(image))
             {
-                reasonsDisabled.Add("Diff write does not apply to an M3/M5 file.");
+                reasonsDisabled.Add("Diff write does not apply to an M3.8.x/M5.9.2 file.");
                 return false;
             }
 
@@ -1535,7 +1568,10 @@ namespace ECUFlasher
             if (M38M59.Matches(image))
             {
                 WriteEntireFlashCommand.Name = "Full Write Flash";
-                WriteEntireFlashCommand.Description = "Fast init 0x11. " + FirstWakeFlashCodec.SessionText(KwpViewModel()?.DesiredBaudRate ?? 0) + " Erase and write the loaded file.";
+                var view = KwpViewModel();
+                bool slow = (view != null) && (view.DesiredConnectionMethod == KWP2000Interface_ViewModel.ConnectionMethod.SlowInit);
+                uint baud = (view != null) ? view.DesiredBaudRate : 0;
+                WriteEntireFlashCommand.Description = M38M59Wake.Line(slow, baud) + " Erase and write the loaded file.";
                 return CanExecuteFlashConnection(reasonsDisabled, false);
             }
 
