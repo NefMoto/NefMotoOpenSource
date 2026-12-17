@@ -363,6 +363,7 @@ namespace FirstWakeProbe
             Log("Opening " + chosen.Type + " " + chosen.SerialNumber + " (" + chosen.Description + "). " + initName + " init address 0x" + connectAddress.ToString("X2") + ".");
 
             var kwp = new KWP2000Interface(LogStatus);
+            HookProgress(kwp);
             using var connected = new ManualResetEvent(false);
             using var terminated = new ManualResetEvent(false);
             kwp.ConnectionStatusChangedEvent += (comm, status, willReconnect) =>
@@ -793,6 +794,7 @@ namespace FirstWakeProbe
             string path = Path.Combine("plans", "speed-byte-sweep.txt");
             Directory.CreateDirectory("plans");
             var kwp = new KWP2000Interface(LogStatus);
+            HookProgress(kwp);
             using var connected = new ManualResetEvent(false);
             using var terminated = new ManualResetEvent(false);
             kwp.ConnectionStatusChangedEvent += (comm, status, willReconnect) =>
@@ -976,6 +978,17 @@ namespace FirstWakeProbe
             Console.Out.WriteLine(FirstWakeProbeReport.ResultLine(result));
             Console.Out.WriteLine(FirstWakeProbeReport.NextLine(result));
             return (result == FirstWakeProbeResult.Accepted) ? 0 : 1;
+        }
+
+        static void HookProgress(KWP2000Interface kwp)
+        {
+            kwp.ProgressSampled += sample =>
+            {
+                if (!string.IsNullOrEmpty(sample.Text))
+                {
+                    Log(sample.Text);
+                }
+            };
         }
 
         static void LogStatus(string message, Shared.StatusMessageType messageType)

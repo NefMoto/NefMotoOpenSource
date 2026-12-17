@@ -301,6 +301,24 @@ namespace Communication
         protected CommunicationAction CurrentAction { get; private set; }
     }
 
+    // Percent moves the GUI bar. Text is the line a subscriber prints.
+    // ReportProgress does not also send a status message.
+    public readonly struct ProgressSample
+    {
+        public ProgressSample(float percent, string text, bool pane, bool holdLine)
+        {
+            Percent = percent;
+            Text = text;
+            Pane = pane;
+            HoldLine = holdLine;
+        }
+
+        public float Percent { get; }
+        public string Text { get; }
+        public bool Pane { get; }
+        public bool HoldLine { get; }
+    }
+
     public abstract class CommunicationInterface : INotifyPropertyChanged
     {
         public enum ConnectionStatusType
@@ -541,6 +559,12 @@ namespace Communication
         private readonly DisplayStatusMessageDelegate mDisplayStatusMessage;
         public event DisplayUserPrompt mDisplayUserPrompt;
         public event BeginDisplayUserPromptDelegate mBeginDisplayUserPrompt;
+        public event Action<ProgressSample> ProgressSampled;
+
+        protected void ReportProgress(ProgressSample sample)
+        {
+            ProgressSampled?.Invoke(sample);
+        }
 
         public void DisplayStatusMessage(string message, StatusMessageType messageType)
         {
@@ -810,29 +834,32 @@ namespace Communication
             }
         }
 
-        protected void KillSendReceiveThread()
+        // False means the thread is still inside SendReceiveThread and still owns the device.
+        protected bool KillSendReceiveThread()
         {
             if (mSendReceiveThread != null && mSendReceiveThread.IsAlive)
             {
                 DisplayStatusMessage("Requesting cancellation of send receive thread.", StatusMessageType.LOG);
 
-                // Cancel the task/thread via the cancellation token
+                // Cancel so the sleep after SendReceiveThread returns can end.
                 _cancellationTokenSource?.Cancel();
 
-                // Wait for the thread to finish with a timeout to prevent UI hanging
-                // Use a reasonable timeout (2 seconds) - if thread doesn't exit, we'll continue anyway
+                // Two seconds. A thread still inside SendReceiveThread keeps the device.
                 if (!mSendReceiveThread.Join(2000))
                 {
-                    DisplayStatusMessage("Send receive thread did not exit within timeout, continuing with cleanup.", StatusMessageType.LOG);
+                    DisplayStatusMessage("Send receive thread did not exit within timeout. The device stays with that thread.", StatusMessageType.LOG);
+                    return false;
                 }
             }
 
-            // Clean up resources
+            // The thread has exited.
             mSendReceiveThread = null;
             _cancellationTokenSource?.Dispose();
+            _cancellationTokenSource = null;
+            return true;
         }
 
-        protected bool IsSendReceiveThreadRunning()
+        public bool IsSendReceiveThreadRunning()
         {
             return mSendReceiveThread != null && mSendReceiveThread.IsAlive;
         }

@@ -96,9 +96,9 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Fast_init_refused_standard_session_is_the_programming_wake()
+        public void Fast_init_refused_standard_session_stays_the_me7_writer()
         {
-            Assert.True(Wake(false, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
+            Assert.False(Wake(false, (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat));
         }
 
         [Fact]
@@ -221,12 +221,12 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Refused_standard_session_selects_the_otp_writer()
+        public void Refused_standard_session_stays_the_me7_writer()
         {
             var kwp = new WakeFixture();
             kwp.Arm((byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
             Operation operation = KwpFullWrite.Create(kwp, new byte[256], 0, new uint[] { 10400 }, Layout256(), false, true, null);
-            Assert.IsType<FirstWakeFlashOperation>(operation);
+            Assert.IsType<WriteExternalFlashOperation>(operation);
         }
 
         [Fact]
@@ -248,16 +248,111 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Otp_full_write_refuses_read_and_diff()
+        public void File_ident_selects_the_m3_m5_writer()
         {
-            Assert.Equal("kwp read full does not read this session.", KwpFullWrite.OtpFullWriteRefusal(true, false));
-            Assert.Equal("This session writes the whole file. --diff is not used.", KwpFullWrite.OtpFullWriteRefusal(false, true));
-            Assert.Null(KwpFullWrite.OtpFullWriteRefusal(false, false));
+            Assert.True(M38M59.Matches(IdentFile("/1/M5.9")));
+            Assert.True(M38M59.Matches(IdentFile("/1/M3.8")));
+            Assert.False(M38M59.Matches(IdentFile("/1/ME7.1.1")));
+            Assert.False(M38M59.Matches(IdentFile("8D0907557P")));
+            Assert.False(M38M59.Matches(new byte[0x10000]));
+            Assert.False(M38M59.Matches(null));
+        }
+
+        [Fact]
+        public void Refused_1A_87_does_not_open_the_me7_info_read()
+        {
+            byte refusal = (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat;
+            Assert.False(KwpInfoIdent.UseMe7Read(true, refusal));
+            Assert.True(KwpInfoIdent.ReadCalibrationIdent(true, refusal));
+            Assert.True(KwpInfoIdent.UseMe7Read(true, null));
+            Assert.False(KwpInfoIdent.UseMe7Read(false, null));
+            Assert.False(KwpInfoIdent.ReadCalibrationIdent(false, null));
+        }
+
+        [Fact]
+        public void Ident_line_drops_a_trailing_letter()
+        {
+            byte[] software = { 0x95, 0x31, 0x30, 0x33, 0x37, 0x33, 0x35, 0x37, 0x34, 0x39, 0x36 };
+            byte[] part = { 0x9B, 0x38, 0x44, 0x30, 0x39, 0x30, 0x37, 0x35, 0x35, 0x38, 0x4D, 0x20, 0x20, 0x20, 0x44, 0x30, 0x31, 0x6B, 0x18 };
+            Assert.Equal("1037357496", IdentText(software));
+            Assert.Equal("8D0907558M   D01", IdentText(part));
+            Assert.Equal(
+                "0x95, System Supplier ECU Software Version Number: 1037357496",
+                KWP2000IdentificationInfo.FormatLine(0x95, IdentText(software)));
+            Assert.Equal(
+                "0x9B, Calibration Identifier: 8D0907558M   D01",
+                KWP2000IdentificationInfo.FormatLine(0x9B, IdentText(part)));
+            Assert.Equal(new byte[] { 0x91, 0x92, 0x93, 0x94, 0x95, 0x9B, 0x9C, 0x9D }, KwpInfoIdent.AfterPartRefusal);
+            Assert.Equal("1268301215 (BCD)", KWP2000IdentificationInfo.IdentValue(0x92, new byte[] { 0x12, 0x68, 0x30, 0x12, 0x15 }));
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationInfo.IdentValue(0x94, new byte[] { 0x10, 0x37, 0x35, 0x81, 0x34 }));
+            Assert.Equal("12 6A 30", KWP2000IdentificationInfo.IdentValue(0x92, new byte[] { 0x12, 0x6A, 0x30 }));
+            Assert.Equal("0261204258", KWP2000IdentificationInfo.IdentValue(0x93, new byte[] { 0x30, 0x32, 0x36, 0x31, 0x32, 0x30, 0x34, 0x32, 0x35, 0x38, 0x00 }));
+            Assert.Equal("D02", KWP2000IdentificationInfo.IdentValue(0x9D, new byte[] { 0x20, 0x44, 0x30, 0x32 }));
+        }
+
+        [Fact]
+        public void One_scaling_field_uses_the_ident_text()
+        {
+            byte[] software = { 0x10, 0x37, 0x35, 0x81, 0x34 };
+            byte[] installed = { 0x20, 0x44, 0x30, 0x32 };
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x94, 0x95 }, software));
+            Assert.Equal("1037358134 (BCD)", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x94, 0x45 }, software));
+            Assert.Equal("D02", KWP2000IdentificationOptionValue.GetValueAsString(new byte[] { 0x03, 0x9D, 0x44 }, installed));
+        }
+
+        [Fact]
+        public void Scaling_table_read_appends_flash_status()
+        {
+            var omitted = new KWP2000ScalingTable();
+            omitted.ScalingTableData = ScalingRecords(0x91, 0x92, 0x93, 0x94, 0x9D, 0x9E);
+            Assert.Equal(new byte[] { 0x91, 0x92, 0x93, 0x94, 0x9D, 0x9E, 0x9C }, omitted.OptionsToRead());
+
+            var present = new KWP2000ScalingTable();
+            present.ScalingTableData = ScalingRecords(0x92, 0x94, 0x97, 0x91, 0x9B, 0x9C);
+            Assert.Equal(new byte[] { 0x92, 0x94, 0x97, 0x91, 0x9B, 0x9C }, present.OptionsToRead());
+        }
+
+        [Fact]
+        public void Flash_status_without_a_scaling_record_stays_text()
+        {
+            byte[] status = { 0x00, 0x15, 0xBA, 0x00 };
+            var info = new KWP2000IdentificationInfo();
+            info.IdentOptionData[0x9C] = status;
+            Assert.True(info.GetIdentificationOptionValue(0x9C, out KWP2000IdentificationOptionValue value));
+            Assert.Null(value.ScalingData);
+            Assert.Equal(KWP2000FlashStatus.Format(status), value.ToString());
+        }
+
+        static byte[] ScalingRecords(params byte[] options)
+        {
+            var data = new byte[options.Length * 2];
+            for (int i = 0; i < options.Length; i++)
+            {
+                data[i * 2] = 0x02;
+                data[(i * 2) + 1] = options[i];
+            }
+
+            return data;
         }
 
         static MemoryLayout Layout256()
         {
             return new MemoryLayout(0x800000, 256, new List<uint> { 256 });
+        }
+
+        static string IdentText(byte[] data)
+        {
+            byte[] tail = new byte[data.Length - 1];
+            Buffer.BlockCopy(data, 1, tail, 0, tail.Length);
+            return KWP2000IdentificationInfo.IdentValue(data[0], tail);
+        }
+
+        static byte[] IdentFile(string text)
+        {
+            var image = new byte[0x40000];
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(text);
+            Buffer.BlockCopy(bytes, 0, image, 0xBF06, bytes.Length);
+            return image;
         }
 
         sealed class WakeFixture : KWP2000Interface

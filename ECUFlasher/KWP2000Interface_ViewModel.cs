@@ -44,6 +44,7 @@ namespace ECUFlasher
         {
             var displayStatusMessage = (App != null) ? (DisplayStatusMessageDelegate)App.DisplayStatusMessage : (DisplayStatusMessageDelegate)((m, t) => { });
             CommInterface = new KWP2000Interface(displayStatusMessage);
+            CommInterface.ProgressSampled += OnProgressSample;
 
             CommInterface.PropertyChanged += CommInterfacePropertyChanged;
             CopyDefaultTimings();
@@ -63,6 +64,22 @@ namespace ECUFlasher
             }
 
             CopySecuritySettingsToInterface();
+        }
+
+        private void OnProgressSample(ProgressSample sample)
+        {
+            if (App == null)
+            {
+                return;
+            }
+
+            App.SetPercentBar(sample.Percent);
+            if (string.IsNullOrEmpty(sample.Text))
+            {
+                return;
+            }
+
+            App.DisplayStatusMessage(sample.Text, sample.Pane ? StatusMessageType.PROGRESS : StatusMessageType.LOG);
         }
 
         private void CopySecuritySettingsToInterface()
@@ -119,11 +136,6 @@ namespace ECUFlasher
         private void ConnectIdentReadCompleted(Operation operation, bool success)
         {
             operation.CompletedOperationEvent -= ConnectIdentReadCompleted;
-
-            if (IsFirstWakeKWP2000())
-            {
-                KWP2000CommInterface.DisplayStatusMessage("OK. Connect succeeded. First wake stayed KWP2000. Tester present is not sent.", StatusMessageType.USER);
-            }
 
             FinishConnectOperation(operation, success ? null : "ECU identification read on connect did not finish.", StatusMessageType.LOG);
         }

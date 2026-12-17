@@ -174,6 +174,28 @@ namespace Communication
                 || Covers<ImmoIdTailBytes>(offset, nameof(Image.ImmoIdTail2));
         }
 
+        public static bool HasSummary(string part)
+        {
+            return (part == "95040") || (part == "95P08") || (part == "95080") || (part == "95160");
+        }
+
+        // Immo, SKC, P0602, and lockout from the first 512 bytes.
+        public static string[] FormatSummary(byte[] image)
+        {
+            if ((image == null) || (image.Length < Me7Eeprom95040Checksum.EepromSize))
+            {
+                return new string[0];
+            }
+
+            return new[]
+            {
+                "Immo " + FormatImmoValue(image) + ".",
+                "SKC " + FormatSkcValue(image) + ".",
+                "P0602 " + FormatP0602Value(image) + ".",
+                "Lockout " + FormatLockoutValue(image) + "."
+            };
+        }
+
         public static string FormatImmoValue(byte[] image)
         {
             return FormatImmoValue(Read(image));

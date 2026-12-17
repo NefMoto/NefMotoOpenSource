@@ -3872,45 +3872,36 @@ namespace Communication
         protected override void OnActionCompleted(CommunicationAction action, bool success)
         {
             //ignore actions not started by this code
-            if (action == mMyLastStartedAction)
+            if ((action == mMyLastStartedAction) && (action is ReadECUIdentificationAction))
             {
-                if (success)
+                var identAction = (ReadECUIdentificationAction)action;
+
+                if ((mState == State.ReadScalingTable) && success)
                 {
-                    if (action is ReadECUIdentificationAction)
+                    ECUInfo.ScalingTable.ScalingTableData = identAction.IdentificationData;
+                    mCurrentIdentOptionIndex = 0;
+                    mIdentOptionsInScalingTable = ECUInfo.ScalingTable.OptionsToRead();
+                    mState = State.ReadIdentificationOptions;
+                    OnUpdatePercentComplete(0);
+                }
+                else if (mState == State.ReadIdentificationOptions)
+                {
+                    // A negative reply skips that option. No reply fails the read.
+                    if (success)
                     {
-                        var identAction = action as ReadECUIdentificationAction;
+                        ECUInfo.IdentOptionData.Add(identAction.IdentificationOption, identAction.IdentificationData);
+                    }
+                    else if (action.CompletedWithoutCommunicationError)
+                    {
+                        success = true;
+                    }
 
-                        if (mState == State.ReadScalingTable)
-                        {
-                            ECUInfo.ScalingTable.ScalingTableData = identAction.IdentificationData;
-
-                            mCurrentIdentOptionIndex = 0;
-
-                            if (ECUInfo.ScalingTable.GetIdentificationOptionsInScalingTable(out mIdentOptionsInScalingTable))
-                            {
-                                mState = State.ReadIdentificationOptions;
-                            }
-                            else
-                            {
-                                mState = State.Finished;
-                            }
-                        }
-                        else
-                        {
-                            ECUInfo.IdentOptionData.Add(identAction.IdentificationOption, identAction.IdentificationData);
-
-                            mCurrentIdentOptionIndex++;
-
-                            if (mCurrentIdentOptionIndex < mIdentOptionsInScalingTable.Length)
-                            {
-                                mState = State.ReadIdentificationOptions;
-                            }
-                            else
-                            {
-                                mState = State.Finished;
-                            }
-                        }
-
+                    if (success)
+                    {
+                        mCurrentIdentOptionIndex++;
+                        mState = (mCurrentIdentOptionIndex < mIdentOptionsInScalingTable.Length)
+                            ? State.ReadIdentificationOptions
+                            : State.Finished;
                         OnUpdatePercentComplete(((float)mCurrentIdentOptionIndex / (float)mIdentOptionsInScalingTable.Length) * 100);
                     }
                 }
@@ -3999,51 +3990,126 @@ namespace Communication
         }
     }
 
-    // Idents this OTP session answers. A refused option is skipped. No session start, timing request, seed, or reset.
-    public sealed class FlashStatusReadOperation : KWP2000SequencialOperation
+    // Called only after one 10 81 of 7F 10 12. One 1A 87 chooses whether the ident read starts.
+    // An answer or 7F 1A 12 reads the scaling table. Silence does not open the session again.
+    public static class KwpInfoIdent
     {
-        public static readonly byte[] Options =
+        public static bool UseMe7Read(bool answered, byte? negativeCode)
         {
-            (byte)KWP2000IdentificationOption.systemSupplierECUSoftwareNumber,
-            (byte)KWP2000IdentificationOption.systemSupplierECUSoftwareVersionNumber,
-            (byte)KWP2000IdentificationOption.calibrationDate,
-            (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber,
+            return answered && !negativeCode.HasValue;
+        }
+
+        public static bool ReadCalibrationIdent(bool answered, byte? negativeCode)
+        {
+            return answered && (negativeCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat);
+        }
+
+        // kwp timing walks this list after the limits are set. It does not read the scaling table.
+        public static readonly byte[] AfterPartRefusal =
+        {
+            0x91, 0x92, 0x93, 0x94, 0x95, 0x9B, 0x9C, 0x9D,
         };
-
-        public FlashStatusReadOperation(KWP2000Interface commInterface)
-            : base(commInterface)
-        {
-            mActionArray = Options.Select(option => (KWP2000Action)new ReadECUIdentificationAction(commInterface, option)).ToArray();
-        }
-
-        public KWP2000IdentificationInfo Info { get; } = new KWP2000IdentificationInfo();
-
-        public byte[] Status
-        {
-            get
-            {
-                return Info.IdentOptionData.TryGetValue((byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber, out byte[] status) ? status : null;
-            }
-        }
-
-        protected override void OnActionCompleted(CommunicationAction action, bool success)
-        {
-            var read = action as ReadECUIdentificationAction;
-            if ((read != null) && success && (read.IdentificationData != null))
-            {
-                Info.IdentOptionData[read.IdentificationOption] = read.IdentificationData;
-            }
-
-            if (!success && (read != null) && read.CompletedWithoutCommunicationError)
-            {
-                success = true;
-            }
-
-            base.OnActionCompleted(action, success);
-        }
     }
 
-    // The 10 81 reply chooses the writer. The key lives in that operation.
+    // One identification read. Max retries 0: a silent ident is not sent again.
+    public sealed class OneIdentOperation : KWP2000SequencialOperation
+    {
+        public OneIdentOperation(KWP2000Interface commInterface, byte option)
+            : base(commInterface)
+        {
+            mIdent = new OneIdentAction(commInterface, option);
+            mActionArray = new KWP2000Action[] { mIdent };
+        }
+
+        public bool Answered
+        {
+            get { return mIdent.Answered; }
+        }
+
+        public byte? NegativeCode
+        {
+            get { return mIdent.NegativeCode; }
+        }
+
+        public byte[] Data
+        {
+            get { return mIdent.Data; }
+        }
+
+        readonly OneIdentAction mIdent;
+    }
+
+    sealed class OneIdentAction : KWP2000Action
+    {
+        public OneIdentAction(KWP2000Interface commInterface, byte option)
+            : base(commInterface)
+        {
+            mOption = option;
+        }
+
+        public bool Answered { get; private set; }
+
+        public byte? NegativeCode { get; private set; }
+
+        public byte[] Data { get; private set; }
+
+        public override bool Start()
+        {
+            bool started = base.Start();
+            if (started)
+            {
+                SendMessage((byte)KWP2000ServiceID.ReadECUIdentification, 0, new byte[] { mOption });
+            }
+
+            return started;
+        }
+
+        protected override bool MessageHandler(KWP2000Interface commInterface, KWP2000Message message)
+        {
+            if (IsComplete)
+            {
+                return true;
+            }
+
+            if (KWP2000Interface.IsNegativeResponseToRequest((byte)KWP2000ServiceID.ReadECUIdentification, message))
+            {
+                Answered = true;
+                if ((message.mData != null) && (message.mData.Length >= 2))
+                {
+                    NegativeCode = message.mData[1];
+                }
+
+                ActionCompleted(true);
+                return true;
+            }
+
+            if (KWP2000Interface.IsPositiveResponseToRequest((byte)KWP2000ServiceID.ReadECUIdentification, message)
+                && (message.mData != null) && (message.mData.Length > 0) && (message.mData[0] == mOption))
+            {
+                Answered = true;
+                Data = new byte[message.mData.Length - 1];
+                Buffer.BlockCopy(message.mData, 1, Data, 0, Data.Length);
+                ActionCompleted(true);
+                return true;
+            }
+
+            return base.MessageHandler(commInterface, message);
+        }
+
+        protected override void ResponsesFinishedHandler(KWP2000Interface commInterface, KWP2000Message message, bool sentProperly, bool receivedAnyReplies, bool waitedForAllReplies, uint numRetries)
+        {
+            if (IsComplete || receivedAnyReplies)
+            {
+                return;
+            }
+
+            ActionCompleted(false);
+        }
+
+        readonly byte mOption;
+    }
+
+    // ME7 full write for an open KWP session. An M3/M5 file is FirstWakeFlashOperation, started from the file ident.
     public static class KwpFullWrite
     {
         public static Operation ProbeIfNeeded(KWP2000Interface kwp)
@@ -4051,28 +4117,8 @@ namespace Communication
             return kwp.StandardSessionProbed ? null : new StandardSessionProbeOperation(kwp);
         }
 
-        public static string OtpFullWriteRefusal(bool read, bool diff)
-        {
-            if (read)
-            {
-                return "kwp read full does not read this session.";
-            }
-
-            if (diff)
-            {
-                return "This session writes the whole file. --diff is not used.";
-            }
-
-            return null;
-        }
-
         public static Operation Create(KWP2000Interface kwp, byte[] image, uint selectedBaud, IEnumerable<uint> me7BaudRates, MemoryLayout layout, bool diff, bool verify, SecurityAccessAction.SecurityAccessSettings security)
         {
-            if (kwp.IsFirstWakeKWP2000())
-            {
-                return new FirstWakeFlashOperation(kwp, image, selectedBaud);
-            }
-
             var settings = new WriteExternalFlashOperation.WriteExternalFlashSettings();
             settings.CheckIfWriteRequired = diff;
             settings.OnlyWriteNonMatchingSectors = diff;
@@ -4109,7 +4155,11 @@ namespace Communication
         protected override void OnActionCompleted(CommunicationAction action, bool success)
         {
             var identAction = action as ReadECUIdentificationAction;
-            string text = success ? IdentText(identAction?.IdentificationData) : "";
+            string text = "";
+            if (success && (identAction != null))
+            {
+                text = KWP2000IdentificationInfo.IdentValue(identAction.IdentificationOption, identAction.IdentificationData);
+            }
 
             if (text.Length > 0)
             {
@@ -4125,46 +4175,6 @@ namespace Communication
             base.OnActionCompleted(action, action.CompletedWithoutCommunicationError);
         }
     };
-
-    // The DTC service in the session that is already open. No second 10 81, no stop-session, no timing request.
-    public sealed class OpenSessionDtcOperation : KWP2000SequencialOperation
-    {
-        public OpenSessionDtcOperation(KWP2000Interface commInterface, bool clear)
-            : base(commInterface)
-        {
-            if (clear)
-            {
-                mActionArray = new KWP2000Action[] { new ClearDiagnosticInformationAction(commInterface, 0x0000) };
-            }
-            else
-            {
-                mRead = new ReadDiagnosticTroubleCodesByStatusAction(commInterface, 0x00, 0x0000);
-                mActionArray = new KWP2000Action[] { mRead };
-            }
-        }
-
-        public IEnumerable<KWP2000DTCInfo> DTCsRead
-        {
-            get { return (mRead == null) ? Enumerable.Empty<KWP2000DTCInfo>() : mRead.DTCsRead; }
-        }
-
-        public int ExpectedNumDTCs
-        {
-            get { return (mRead == null) ? 0 : mRead.ExpectedNumDTCs; }
-        }
-
-        public bool ServiceNotSupported
-        {
-            get
-            {
-                return (mRead != null)
-                    && mRead.CompletedWithoutCommunicationError
-                    && (mRead.NegativeResponseCode == (byte)KWP2000ResponseCode.ServiceNotSupported);
-            }
-        }
-
-        private readonly ReadDiagnosticTroubleCodesByStatusAction mRead;
-    }
 
     public class ReadDiagnosticTroubleCodesOperation : KWP2000SequencialOperation
     {

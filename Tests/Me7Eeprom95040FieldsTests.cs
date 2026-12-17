@@ -69,6 +69,14 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal("12345", Me7Eeprom95040Fields.FormatSkcValue(image));
             Assert.Equal("set / clear", Me7Eeprom95040Fields.FormatP0602Value(image));
             Assert.Equal("42 22 / 00 00", Me7Eeprom95040Fields.FormatLockoutValue(image));
+            string[] summary = Me7Eeprom95040Fields.FormatSummary(image);
+            Assert.Equal("Immo on.", summary[0]);
+            Assert.Equal("SKC 12345.", summary[1]);
+            Assert.Equal("P0602 set / clear.", summary[2]);
+            Assert.Equal("Lockout 42 22 / 00 00.", summary[3]);
+            Assert.True(Me7Eeprom95040Fields.HasSummary("95080"));
+            Assert.False(Me7Eeprom95040Fields.HasSummary("95320"));
+            Assert.Empty(Me7Eeprom95040Fields.FormatSummary(new byte[256]));
             Assert.True(Me7Eeprom95040Fields.IsEcuPartNumber(0x1C2));
             Assert.True(Me7Eeprom95040Fields.IsEcuPartNumber(0x1CC));
             Assert.False(Me7Eeprom95040Fields.IsEcuPartNumber(0x1CD));

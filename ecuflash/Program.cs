@@ -37,6 +37,7 @@ namespace Ecuflash
 
         static readonly object LogLock = new object();
         static bool PercentOnLine;
+        static bool PercentFinished;
         static readonly uint[] KnownBaudRates = { 9600, 10400, 38400, 52800, 124800 };
         static bool Force;
         static int Verbosity;
@@ -95,7 +96,18 @@ namespace Ecuflash
                 return ListLayouts();
             }
 
-            return Run(request);
+            int status;
+            try
+            {
+                status = Run(request);
+            }
+            finally
+            {
+                // A line still open stopped short of 100%. Finish it before the prompt.
+                FinishRewrittenLine();
+            }
+
+            return status;
         }
 
         static int Run(Request request)
@@ -104,6 +116,11 @@ namespace Ecuflash
             if (request.Info)
             {
                 return RunInfo(request);
+            }
+
+            if (request.TimingWake)
+            {
+                return RunTimingWake(request);
             }
 
             if (request.DtcObd)
@@ -146,10 +163,26 @@ namespace Ecuflash
                 }
 
                 image = File.ReadAllBytes(request.InputPath);
+                request.M38M59FileLength = image.Length;
+            }
+
+            if (request.Kwp && request.Diff && !request.Read && M38M59.Matches(image))
+            {
+                Error("Diff write does not apply to an M3/M5 file. Nothing was sent.");
+                return 1;
             }
 
             MemoryLayout? layout = null;
-            if (request.Kwp && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
+            bool m38m59 = request.Kwp && !request.Read && !request.Diff && !request.Cal && !request.HeldEeprom
+                && M38M59.Matches(image);
+            request.M38M59File = m38m59;
+            if (m38m59 && request.Slow)
+            {
+                Error("An M3/M5 write fast-inits 0x11. --slow does not apply. Pass --baud 10400 for session 10400.");
+                return 1;
+            }
+
+            if (request.Kwp && !m38m59 && !request.Cal && !request.HeldEeprom && !KwpReadWithoutLayout(request))
             {
                 if (!TryLoadKwpLayout(request, image, out layout))
                 {
@@ -169,12 +202,100 @@ namespace Ecuflash
                 return selectStatus;
             }
 
+            if (request.M38M59File)
+            {
+                return RunM38M59(request, device, image);
+            }
+
             if (request.Kwp)
             {
                 return RunKwp(request, device, layout, image);
             }
 
             return RunBootmode(request, device, image);
+        }
+
+        static int RunM38M59(Request request, DeviceInfo device, byte[]? image)
+        {
+            if ((image == null) || (image.Length == 0))
+            {
+                Error("The file was not read. No speed byte was sent.");
+                return 2;
+            }
+
+            uint selected = request.HasBaud ? request.Baud : 0;
+            Progress("Fast init 0x11. " + FirstWakeFlashCodec.SessionText(selected) + ".");
+            foreach (DeviceInfo candidate in OpenCandidates(device))
+            {
+                int status = M38M59Once(candidate, image, FirstWakeFlashCodec.ProgrammingBaud(selected), out bool opened);
+                if (opened)
+                {
+                    return status;
+                }
+            }
+
+            Error("Fast init did not start. No speed byte was sent.");
+            return 1;
+        }
+
+        static int M38M59Once(DeviceInfo device, byte[] image, uint baud, out bool opened)
+        {
+            opened = false;
+            Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
+            var kwp = new KWP2000Interface(LogStatus);
+            HookPrompts(kwp);
+            using var connected = new ManualResetEvent(false);
+            using var terminated = new ManualResetEvent(false);
+            WatchConnection(kwp, connected, terminated);
+            kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
+            kwp.FastInitUseConnectAddressOnly = true;
+            bool started = kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS);
+            if (!started)
+            {
+                opened = kwp.IsDeviceOpen();
+                if (opened)
+                {
+                    Error("Fast init did not start. No speed byte was sent.");
+                }
+
+                return 1;
+            }
+
+            opened = true;
+            var until = DateTime.UtcNow.AddSeconds(60);
+            bool up = false;
+            while (DateTime.UtcNow < until)
+            {
+                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    up = true;
+                    break;
+                }
+
+                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                {
+                    break;
+                }
+            }
+
+            if (!up)
+            {
+                Error("Fast init was not answered. No speed byte was sent.");
+                ReleaseKwp(kwp, terminated);
+                return 1;
+            }
+
+            var operation = new FirstWakeFlashOperation(kwp, image, baud);
+            bool success = WaitForOperation(operation, "Writing ECU flash memory.", () => ReleaseKwp(kwp, terminated));
+            if (!string.IsNullOrEmpty(operation.ResultText))
+            {
+                Progress(operation.ResultText);
+            }
+
+            ReleaseKwp(kwp, terminated);
+            return success ? 0 : 1;
         }
 
         static int RunInfo(Request request)
@@ -191,6 +312,73 @@ namespace Ecuflash
             }
 
             return RunBootmodeInfo(request, device);
+        }
+
+        static int RunTimingWake(Request request)
+        {
+            DeviceInfo? device = ClaimDevice(request, out int selectStatus);
+            if (device == null)
+            {
+                return selectStatus;
+            }
+
+            Progress("Fast init 0x11. 10 85 50, then timing limits, then the ident list. Erase does not start.");
+            Log(1, "Opening " + OpenLabel(device) + ". Fast init address 0x11.");
+            var kwp = new KWP2000Interface(LogStatus);
+            HookPrompts(kwp);
+            using var connected = new ManualResetEvent(false);
+            using var terminated = new ManualResetEvent(false);
+            WatchConnection(kwp, connected, terminated);
+            kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
+            kwp.FastInitUseConnectAddressOnly = true;
+            bool started = kwp.ConnectToECUFastInit(KWP2000AddressMode.Physical, KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS);
+            if (!started)
+            {
+                Error("Fast init did not start. No speed byte was sent.");
+                return 1;
+            }
+
+            var until = DateTime.UtcNow.AddSeconds(60);
+            bool up = false;
+            while (DateTime.UtcNow < until)
+            {
+                if (kwp.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    up = true;
+                    break;
+                }
+
+                int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if ((left <= 0) || terminated.WaitOne(Math.Min(left, 200)))
+                {
+                    break;
+                }
+            }
+
+            if (!up)
+            {
+                Error("Fast init was not answered. No speed byte was sent.");
+                ReleaseKwp(kwp, terminated);
+                return 1;
+            }
+
+            var operation = FirstWakeFlashOperation.CreateProbe(kwp, FirstWakeFlashCodec.FastSpeed, false);
+            operation.ReadIdentsAfterTimingLimits();
+            bool success = WaitForOperation(operation, "Reading idents after timing limits.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+            Result("KWP2000 Identification");
+            foreach (string line in operation.IdentLines)
+            {
+                Result("  " + line);
+            }
+
+            if (!string.IsNullOrEmpty(operation.ResultText))
+            {
+                Progress(operation.ResultText);
+            }
+
+            ReleaseKwp(kwp, terminated);
+            return success ? 0 : 1;
         }
 
         static int RunOnChip(Request request)
@@ -336,6 +524,11 @@ namespace Ecuflash
             using var terminated = new ManualResetEvent(false);
             WatchConnection(kwp, connected, terminated);
             kwp.SelectedDeviceInfo = device;
+            if (request.Slow)
+            {
+                kwp.NumConnectionAttempts = 1;
+            }
+
             byte connectAddress = request.Slow
                 ? KWP2000Interface.DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS
                 : KWP2000Interface.DEFAULT_ECU_FASTINIT_KWP2000_PHYSICAL_ADDRESS;
@@ -460,47 +653,71 @@ namespace Ecuflash
             {
                 if (kwp.IsHeldKWP1281Session)
                 {
-                    return FinishProductLines(kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
+                    return FinishTitledLines("KWP1281 Identification", kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
                 }
 
                 if (!kwp.StandardSessionNoted)
                 {
                     var probe = new StandardSessionProbeOperation(kwp);
-                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                     if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
                     {
                         return 1;
                     }
                 }
 
-                if (kwp.IsFirstWakeKWP2000())
+                if (kwp.StandardSessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)
                 {
-                    return ReadOtpLockout(kwp, terminated, request.OutputPath);
+                    return ReadInfoAfterRefusal(request, kwp, terminated);
                 }
 
-                var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
-                bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false);
-                if (!success)
-                {
-                    Error("Reading all ECU info failed.");
-                    return 1;
-                }
-
-                return PrintKwpInfo(operation.ECUInfo, request.OutputPath);
+                return ReadMe7Info(request, kwp, terminated);
             });
         }
 
-        static int ReadOtpLockout(KWP2000Interface kwp, ManualResetEvent terminated, string? outputPath)
+        static int ReadInfoAfterRefusal(Request request, KWP2000Interface kwp, ManualResetEvent terminated)
         {
-            var read = new FlashStatusReadOperation(kwp);
-            bool readStatus = WaitForOperation(read, "Reading ECU identification.", () => ReleaseKwp(kwp, terminated), showPercent: false);
-            if (!readStatus || (read.Status == null) || (read.Status.Length == 0))
+            var part = SendIdent(kwp, terminated, KWP2000IdentificationOption.vehicleManufacturerSparePartNumber);
+            if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
             {
-                Error("Flash status 0x1A 0x9C was not read.");
                 return 1;
             }
 
-            return PrintKwpInfo(read.Info, outputPath);
+            if (KwpInfoIdent.UseMe7Read(part.Answered, part.NegativeCode))
+            {
+                Log(1, "1A 87 answered. Reading the ME7 idents.");
+            }
+            else if (KwpInfoIdent.ReadCalibrationIdent(part.Answered, part.NegativeCode))
+            {
+                Progress("1A 87 was refused with 7F 1A 12. The session stays open.");
+            }
+            else
+            {
+                Error("1A 87 was not answered. The session was not opened again.");
+                return 1;
+            }
+
+            return ReadMe7Info(request, kwp, terminated);
+        }
+
+        static OneIdentOperation SendIdent(KWP2000Interface kwp, ManualResetEvent terminated, KWP2000IdentificationOption option)
+        {
+            var ident = new OneIdentOperation(kwp, (byte)option);
+            WaitForOperation(ident, "Reading 1A " + ((byte)option).ToString("X2") + ". One send.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+            return ident;
+        }
+
+        static int ReadMe7Info(Request request, KWP2000Interface kwp, ManualResetEvent terminated)
+        {
+            var operation = new ReadAllECUIdentificationOptionsOperation(kwp, SessionBaudRates(request.Baud), KWP2000DiagnosticSessionType.StandardSession);
+            bool success = WaitForOperation(operation, "Reading all ECU info.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
+            if (!success)
+            {
+                Error("Reading all ECU info failed.");
+                return 1;
+            }
+
+            return PrintKwpInfo(operation.ECUInfo, request.OutputPath);
         }
 
         static int PrintKwpInfo(KWP2000IdentificationInfo identInfo, string? outputPath)
@@ -508,11 +725,11 @@ namespace Ecuflash
             if (identInfo.IdentOptionData.Count == 0)
             {
                 Progress("No ECU info read.");
-                return FinishProductLines(new List<string>(), outputPath, "ECU info entries");
+                return FinishTitledLines("KWP2000 Identification", new List<string>(), outputPath, "ECU info entries");
             }
 
             List<string> lines = identInfo.OptionLines(out bool ramProgram);
-            int status = FinishProductLines(lines, outputPath, "ECU info entries");
+            int status = FinishTitledLines("KWP2000 Identification", lines, outputPath, "ECU info entries");
             if (ramProgram)
             {
                 Progress(KWP2000RamProgramIdent.UserStatusMessage);
@@ -535,6 +752,21 @@ namespace Ecuflash
 
                 return FinishProductLines(lines, request.OutputPath, "bootmode ECU info entries");
             });
+        }
+
+        static int FinishTitledLines(string title, IReadOnlyList<string> lines, string? outputPath, string label)
+        {
+            IReadOnlyList<string> body = lines ?? new List<string>();
+            var titled = new List<string> { title };
+            titled.AddRange(body);
+
+            if (outputPath != null)
+            {
+                return SaveLines(outputPath, titled, label) ? 0 : 1;
+            }
+
+            Result(title);
+            return FinishProductLines(body, null, label);
         }
 
         static int FinishProductLines(IReadOnlyList<string> lines, string? outputPath, string label)
@@ -569,34 +801,10 @@ namespace Ecuflash
 
                 uint[] baudRates = SessionBaudRates(request.Baud);
                 var probe = new StandardSessionProbeOperation(kwp);
-                bool probed = WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                bool probed = WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                 if (!probed)
                 {
                     Error(request.DtcClear ? "Clearing ECU diagnostic information failed." : "Reading all ECU DTCs failed.");
-                    return 1;
-                }
-
-                if (kwp.IsFirstWakeKWP2000())
-                {
-                    if (request.DtcClear)
-                    {
-                        var openClear = new OpenSessionDtcOperation(kwp, true);
-                        bool openCleared = WaitForOperation(openClear, "Clearing ECU diagnostic information.", () => ReleaseKwp(kwp, terminated));
-                        EmitOutcome(openCleared,
-                            openCleared
-                                ? "Clearing ECU diagnostic information succeeded."
-                                : "Clearing ECU diagnostic information failed.");
-                        return openCleared ? 0 : 1;
-                    }
-
-                    var openRead = new OpenSessionDtcOperation(kwp, false);
-                    bool openReadOk = WaitForOperation(openRead, "Reading ECU DTCs.", () => ReleaseKwp(kwp, terminated));
-                    if (openReadOk)
-                    {
-                        return FinishDtcRead(openRead.DTCsRead, openRead.ExpectedNumDTCs, request.OutputPath);
-                    }
-
-                    Error("Reading ECU DTCs failed.");
                     return 1;
                 }
 
@@ -635,6 +843,7 @@ namespace Ecuflash
             var kwp = new KWP2000Interface(LogStatus);
             HookPrompts(kwp);
             kwp.SelectedDeviceInfo = device;
+            kwp.NumConnectionAttempts = 1;
             if (!kwp.ReadObdStoredDtcs(out IReadOnlyList<ushort> codes))
             {
                 Error("Reading ECU DTCs failed.");
@@ -955,6 +1164,16 @@ namespace Ecuflash
                 {
                     Error("EEPROM read is " + data.Length + " bytes. Preset is " + settings.Size + " bytes. File was not saved.");
                     return 1;
+                }
+
+                string[] summary = Me7Eeprom95040Fields.HasSummary(part)
+                    ? Me7Eeprom95040Fields.FormatSummary(data)
+                    : ((part == "24C02") || KWP1281CalibrationRead.IsImage(data))
+                        ? KWP1281CalibrationRead.SummaryLines(data)
+                        : new string[0];
+                foreach (string line in summary)
+                {
+                    Progress(line);
                 }
 
                 string suspect = Me7Eeprom95040Checksum.ReadSuspectWarning(part, data);
@@ -1409,25 +1628,9 @@ namespace Ecuflash
                 Operation probe = KwpFullWrite.ProbeIfNeeded(kwp);
                 if (probe != null)
                 {
-                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false);
+                    WaitForOperation(probe, "Checking the standard session.", () => ReleaseKwp(kwp, terminated), showPercent: false, statusLevel: 1);
                     if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
                     {
-                        return 1;
-                    }
-                }
-
-                if (kwp.IsFirstWakeKWP2000())
-                {
-                    string refusal = KwpFullWrite.OtpFullWriteRefusal(request.Read, request.Diff);
-                    if (refusal != null)
-                    {
-                        Error(refusal);
-                        return 1;
-                    }
-
-                    if (!ConfirmOtpWrite(request, image!))
-                    {
-                        Error("Cancelled. Nothing was erased.");
                         return 1;
                     }
                 }
@@ -1501,7 +1704,10 @@ namespace Ecuflash
                 return 1;
             }
 
-            Progress(KWP1281CalibrationRead.Describe(operation.Eeprom));
+            foreach (string line in KWP1281CalibrationRead.SummaryLines(operation.Eeprom))
+            {
+                Progress(line);
+            }
             return SaveRead(
                 new MemoryImage(operation.Eeprom, 0),
                 request.OutputPath!,
@@ -1666,13 +1872,14 @@ namespace Ecuflash
             return 0;
         }
 
-        static bool WaitForOperation(Operation operation, string status, Action release, bool showPercent = true)
+        static bool WaitForOperation(Operation operation, string status, Action release, bool showPercent = true, int statusLevel = 0)
         {
-            Progress(status);
+            Log(statusLevel, status);
             using var done = new ManualResetEvent(false);
             bool operationSucceeded = false;
             if (showPercent)
             {
+                PercentFinished = false;
                 operation.PercentCompletedEvent += WritePercent;
             }
             operation.CompletedOperationEvent += (op, success) =>
@@ -1692,6 +1899,7 @@ namespace Ecuflash
             if (showPercent)
             {
                 operation.PercentCompletedEvent -= WritePercent;
+                FinishRewrittenLine();
             }
 
             if (finished)
@@ -1704,22 +1912,6 @@ namespace Ecuflash
             done.WaitOne(TimeSpan.FromSeconds(5));
             release();
             return false;
-        }
-
-        static bool ConfirmOtpWrite(Request request, byte[] image)
-        {
-            uint baud = FirstWakeFlashCodec.ProgrammingBaud(request.HasBaud ? request.Baud : 0);
-            uint last = (uint)image.Length - 1;
-            Prompt("This erases 0 through 0x" + last.ToString("X") + " and writes " + image.Length + " bytes.");
-            Prompt("The session is " + baud + ".");
-            Prompt("Pin 43 is at +12 V.");
-            if (request.Force)
-            {
-                Prompt("Continuing because --force was passed.");
-                return true;
-            }
-
-            return ReadChoice(UserPromptType.OK_CANCEL) == UserPromptResult.OK;
         }
 
         static string KwpWriteResult(Operation operation, bool success)
@@ -1928,7 +2120,15 @@ namespace Ecuflash
         static List<string> Checklist(Request request)
         {
             var lines = new List<string>();
-            if (request.Cal && request.Read)
+            if (request.M38M59File)
+            {
+                uint last = (request.M38M59FileLength == 0) ? 0 : (uint)request.M38M59FileLength - 1;
+                lines.Add("Fast init is 0x11. " + FirstWakeFlashCodec.SessionText(request.HasBaud ? request.Baud : 0) + ".");
+                lines.Add("This erases 0 through 0x" + last.ToString("X") + " and writes " + request.M38M59FileLength + " bytes.");
+                lines.Add("Pin 43 is at +12 V.");
+                lines.Add("The engine is not running.");
+            }
+            else if (request.Cal && request.Read)
             {
                 lines.Add("If you are ready to read, confirm the following things:");
                 lines.Add("1) The engine is not running.");
@@ -1993,7 +2193,7 @@ namespace Ecuflash
                 lines.Add("Note: Some non-standard flash memory chips may prevent writing the flash memory.");
             }
 
-            if (request.Kwp && !request.Cal && !request.HeldEeprom)
+            if (request.Kwp && !request.Cal && !request.HeldEeprom && !request.M38M59File)
             {
                 lines.Add(KWP2000SettingsDefaults.Me75Pin121Hint);
             }
@@ -2008,6 +2208,23 @@ namespace Ecuflash
         static void HookPrompts(CommunicationInterface comm)
         {
             comm.mBeginDisplayUserPrompt += BeginPrompt;
+            comm.ProgressSampled += OnProgressSample;
+        }
+
+        static void OnProgressSample(ProgressSample sample)
+        {
+            if (string.IsNullOrEmpty(sample.Text))
+            {
+                return;
+            }
+
+            if (sample.HoldLine)
+            {
+                WriteRewritten(sample.Text, sample.Percent >= 100f);
+                return;
+            }
+
+            Err(sample.Text);
         }
 
         static void BeginPrompt(string title, string message, UserPromptType promptType, Action<UserPromptResult> completed)
@@ -2616,6 +2833,11 @@ namespace Ecuflash
                 return ParseInfo(positionals, request, out error);
             }
 
+            if (second.Equals("timing", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseTiming(positionals, request, out error);
+            }
+
             if (positionals.Count < 3)
             {
                 error = CommandError();
@@ -3031,6 +3253,25 @@ namespace Ecuflash
             return null;
         }
 
+        static bool ParseTiming(List<string> positionals, Request request, out string? error)
+        {
+            if (!positionals[0].Equals("kwp", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Timing check is a kwp command.";
+                return false;
+            }
+
+            if ((Trailing(positionals, 2).Count != 0) || request.Slow || request.NoVerify || (request.LayoutName != null) || (request.EepromPart != null))
+            {
+                error = "kwp timing does not take a file, --slow, --layout, --no-verify, or an EEPROM part.";
+                return false;
+            }
+
+            request.Kwp = true;
+            request.TimingWake = true;
+            return Accept(request, out error);
+        }
+
         static bool ParseInfo(List<string> positionals, Request request, out string? error)
         {
             error = null;
@@ -3082,6 +3323,7 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash usb");
             writer.WriteLine("       ecuflash layouts");
             writer.WriteLine("       ecuflash <kwp|bootmode> info [FILE]");
+            writer.WriteLine("       ecuflash kwp timing");
             writer.WriteLine("       ecuflash kwp dtc <read|obd> [FILE]");
             writer.WriteLine("       ecuflash kwp dtc clear");
             writer.WriteLine("       ecuflash bootmode <immo off|lockout clear> [--95040|--95P08|--95080|--95160] [FILE]");
@@ -3109,6 +3351,7 @@ namespace Ecuflash
             Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
             Command(writer, "kwp info", "Read the ECU identification. An optional FILE writes the same lines.");
+            Command(writer, "kwp timing", "On the programming wake, set the inter-byte gap from the timing limits and read the ident list. Erase does not start.");
             Command(writer, "kwp dtc read", "Read the diagnostic trouble codes in the 0x01 session. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc obd", "Read stored and pending codes at address 0x33. The session stays at 10400. An optional FILE writes the same lines.");
             Command(writer, "kwp dtc clear", "Clear diagnostic information in the 0x01 session.");
@@ -3123,9 +3366,9 @@ namespace Ecuflash
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
             Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
-            Command(writer, "kwp write full", "Write FILE. A 7F 10 12 connect uses the OTP writer. An accepted 10 81 stays the ME7 writer.");
+            Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits 0x11 only, sends 10 85 50 before the key, and erases. --baud 10400 or 9600 selects 10 85 14. A layout is not required. Any other file stays the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
-            Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
+            Command(writer, "kwp write diff", "Write sectors that differ from FILE. An M3/M5 file is refused.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
             Command(writer, "bootmode read onchip", "Read on-chip flash to LOW and HIGH. The length follows IDMEM.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
@@ -3139,8 +3382,8 @@ namespace Ecuflash
             Option(writer, "-d, --debug", "print TRACE protocol detail on stderr");
             Option(writer, "--layout [NAME]", "layout basename or 1m, 512k, 256k; no NAME lists them");
             Option(writer, "--usb N", "device index from usb; the first free device is used if omitted");
-            Option(writer, "--baud RATE", "KWP session baud, or the boot-mode baud");
-            Option(writer, "--slow", "KWP slow init; fast init is the default");
+            Option(writer, "--baud RATE", "KWP session baud, the boot-mode baud, or the M3/M5 speed byte");
+            Option(writer, "--slow", "KWP slow init; fast init is the default. An M3/M5 write does not use it");
             Option(writer, "--no-verify", "match clearing Verify Read or Verify Write");
             Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part. No flag reads the chip and chooses. A flag forces that part: 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
@@ -3154,6 +3397,7 @@ namespace Ecuflash
             writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip.");
             writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
             writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
+            writer.WriteLine("An M3/M5 kwp write full uses that same rule. No --baud is 38400. --slow does not apply.");
             writer.WriteLine("Other KWP commands default to 124800, the highest listed rate that does not exceed --baud.");
             writer.WriteLine("KWP baud list: 124800, 52800, 38400, 10400, 9600. Boot mode defaults to 57600.");
         }
@@ -3200,18 +3444,6 @@ namespace Ecuflash
                     Err(message);
                 }
 
-                return;
-            }
-
-            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseIdleWait(message, out int secondsLeft, out _))
-            {
-                WriteRewritten(message, secondsLeft == 0);
-                return;
-            }
-
-            if ((messageType == StatusMessageType.PROGRESS) && KWP2000Interface.TryParseSlowInitPercent(message, out int slowInitPercent))
-            {
-                WritePercent(slowInitPercent, slowInitPercent >= 100);
                 return;
             }
 
@@ -3268,14 +3500,32 @@ namespace Ecuflash
             }
         }
 
-        static void WritePercent(float percentComplete)
+        static void FinishRewrittenLine()
         {
-            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", false);
+            lock (LogLock)
+            {
+                if (!PercentOnLine)
+                {
+                    return;
+                }
+
+                Console.Error.WriteLine();
+                PercentOnLine = false;
+                LineColumns = PercentColumns;
+            }
         }
 
-        static void WritePercent(float percentComplete, bool done)
+        static void WritePercent(float percentComplete)
         {
-            WriteRewritten(Math.Floor(percentComplete).ToString("f0") + "%", done);
+            int shown = (int)Math.Floor(percentComplete);
+            bool done = shown >= 100;
+            if (done && PercentFinished)
+            {
+                return;
+            }
+
+            PercentFinished = done;
+            WriteRewritten(shown.ToString() + "%", done);
         }
 
         static void WriteRewritten(string text, bool done)
@@ -3331,7 +3581,10 @@ namespace Ecuflash
             public bool UsbList;
             public bool LayoutList;
             public bool Info;
+            public bool TimingWake;
             public bool Kwp;
+            public bool M38M59File;
+            public int M38M59FileLength;
             public bool Read;
             public bool Verify;
             public bool Diff;

@@ -104,6 +104,18 @@ namespace Communication
             return (uint)KWP2000BaudRates.BAUD_10400;
         }
 
+        // Quiet line for one speed byte and the baud it selects.
+        public static string SessionText(byte speed)
+        {
+            return BaudForSpeedByte(speed) + " baud (0x" + speed.ToString("X2") + ")";
+        }
+
+        public static string SessionText(uint selected)
+        {
+            uint baud = ProgrammingBaud(selected);
+            return SessionText((baud >= DefaultProgrammingBaud) ? FastSpeed : SlowSpeed);
+        }
+
         // One speed byte from ProgrammingBaud. 38400 is 0x50. 10400 is 0x14.
         public static byte[] SessionSpeeds(uint ceiling)
         {
@@ -363,6 +375,29 @@ namespace Communication
             }
         }
 
+        // 83 00 data is the TPI byte plus five timing bytes. A P2 max byte of 0xFF is refused if it is sent back.
+        // Keep the session defaults and take only P4. P3 min stays above P4.
+        public static bool TimingSet(byte[] data, out TimingParameters set)
+        {
+            set = null;
+            if ((data == null) || (data.Length != 6))
+            {
+                return false;
+            }
+
+            var limits = new TimingParameters();
+            AccessTimingParameters.GetTimingParamsFromData(data, limits);
+            set = new TimingParameters();
+            set.P4TesterInterByteTimeMinMs = limits.P4TesterInterByteTimeMinMs;
+            if (set.P3TesterResponseTimeMinMs <= set.P4TesterInterByteTimeMinMs)
+            {
+                set.P3TesterResponseTimeMinMs = set.P4TesterInterByteTimeMinMs + 1;
+            }
+
+            set.EnforceTimingIntervalRequirements();
+            return true;
+        }
+
         public static void ApplyTransferCipher(byte[] data)
         {
             if ((data == null) || (data.Length == 0))
@@ -583,6 +618,18 @@ namespace Communication
             mTransfer.TimingAfterAccept = true;
         }
 
+        // After 83 00, send 83 03 and read the ident list. Erase does not start.
+        public void ReadIdentsAfterTimingLimits()
+        {
+            mTransfer.TimingAfterAccept = true;
+            mTransfer.IdentAfterTiming = true;
+        }
+
+        public System.Collections.Generic.IReadOnlyList<string> IdentLines
+        {
+            get { return mTransfer.IdentLines; }
+        }
+
         public string TimingText
         {
             get { return mTransfer.TimingText; }
@@ -611,6 +658,8 @@ namespace Communication
             ClearStatus,
             ClearReset,
             Timing,
+            SetTiming,
+            LimitIdent,
             Erase,
             Routine,
             Setup,
@@ -671,7 +720,20 @@ namespace Communication
 
         private uint mProofBaud;
 
+        private TimingParameters mLimits;
+
+        private int mLimitIdent;
+
+        private readonly System.Collections.Generic.List<string> mLimitLines = new System.Collections.Generic.List<string>();
+
         public bool TimingAfterAccept { get; set; }
+
+        public bool IdentAfterTiming { get; set; }
+
+        public System.Collections.Generic.IReadOnlyList<string> IdentLines
+        {
+            get { return mLimitLines; }
+        }
 
         public string TimingText { get; private set; }
 
@@ -805,6 +867,25 @@ namespace Communication
                     return;
                 }
 
+                if (mStep == Step.SetTiming)
+                {
+                    if (mProbe)
+                    {
+                        FinishProbe(FirstWakeProbeResult.Refused, "83 03 got no reply. Timing defaults kept. Erase did not start.");
+                        return;
+                    }
+
+                    Fail("83 03 got no reply. Erase did not start.");
+                    return;
+                }
+
+                if ((mStep == Step.LimitIdent) && mProbe)
+                {
+                    byte missed = KwpInfoIdent.AfterPartRefusal[mLimitIdent];
+                    FinishProbe(FirstWakeProbeResult.Refused, "1A " + missed.ToString("X2") + " got no reply after the timing limits. Erase did not start.");
+                    return;
+                }
+
                 if (mStep == Step.Session)
                 {
                     if (mProbe && (FollowAfterSpeed != null) && (FollowAfterSpeed.Length > 0))
@@ -831,6 +912,27 @@ namespace Communication
                     return;
                 }
 
+                if ((mStep == Step.Ident) && !mProbe)
+                {
+                    // 1A 95 is the session check. 1A 9B and 1A 9C are not used for the key or the speed byte.
+                    if ((Idents[mIdent] == 0x95) && ((mIdentRetried & (1 << mIdent)) == 0))
+                    {
+                        mIdentRetried |= 1 << mIdent;
+                        mResumeIdent = true;
+                        DisplayStatusMessage("1A 0x95 got no reply. Fast init to 0x11 again. The speed byte has not been sent.", StatusMessageType.USER);
+                        mStep = Step.Wake;
+                        KWP2000CommInterface.RequestFirstWakeFlashWake(WakeFinished);
+                        return;
+                    }
+
+                    if (Idents[mIdent] != 0x95)
+                    {
+                        DisplayStatusMessage("1A 0x" + Idents[mIdent].ToString("X2") + " got no reply. Continuing. The speed byte has not been sent.", StatusMessageType.USER);
+                        AdvanceIdent();
+                        return;
+                    }
+                }
+
                 Fail("No reply during " + mStep + ".");
                 return;
             }
@@ -838,7 +940,12 @@ namespace Communication
             if (mStep == Step.Wake)
             {
                 DisplayStatusMessage("OK. Start communication was answered. The speed byte has not been sent.", StatusMessageType.USER);
-                mIdent = 0;
+                if (!mResumeIdent)
+                {
+                    mIdent = 0;
+                }
+
+                mResumeIdent = false;
                 SendIdent();
                 return;
             }
@@ -881,32 +988,16 @@ namespace Communication
             switch (mStep)
             {
                 case Step.Ident:
-                    mIdent++;
-                    if (mIdent < Idents.Length)
+                    if (negative)
                     {
-                        SendIdent();
+                        DisplayStatusMessage("1A 0x" + Idents[mIdent].ToString("X2") + " was refused (" + KWP2000CommInterface.GetResponseCodeString(responseCode) + "). The speed byte has not been sent.", StatusMessageType.USER);
                     }
                     else
                     {
-                        DisplayStatusMessage("OK. Idents finished. The speed byte has not been sent.", StatusMessageType.USER);
-                        if (mProbe && BeforeKey && (InsteadOfSpeedByte != null) && (InsteadOfSpeedByte.Length > 0))
-                        {
-                            DisplayStatusMessage("The request goes out before the key.", StatusMessageType.USER);
-                            SendInstead(InsteadOfSpeedByte);
-                            return true;
-                        }
-
-                        if (WantsKeyBeforeSession())
-                        {
-                            BeginSecurity(false);
-                        }
-                        else
-                        {
-                            DisplayStatusMessage("The speed byte goes out before the key.", StatusMessageType.USER);
-                            SendSession();
-                        }
+                        DisplayStatusMessage("OK. 1A 0x" + Idents[mIdent].ToString("X2") + " answered. The speed byte has not been sent.", StatusMessageType.USER);
                     }
 
+                    AdvanceIdent();
                     return true;
                 case Step.Seed:
                     if (negative || !positive)
@@ -1013,6 +1104,16 @@ namespace Communication
                             return true;
                         }
 
+                        if (IdentAfterTiming)
+                        {
+                            if (!TrySendTimingSet(message))
+                            {
+                                FinishProbe(FirstWakeProbeResult.Refused, "83 00 data " + PayloadText(message) + " is not a limit record. Defaults kept. Erase did not start.");
+                            }
+
+                            return true;
+                        }
+
                         FinishProbeTiming("answered", "was answered. Data " + PayloadText(message) + ".");
                         return true;
                     }
@@ -1023,16 +1124,43 @@ namespace Communication
                         return true;
                     }
 
-                    if (mWrite)
+                    if (!TrySendTimingSet(message))
                     {
-                        BeginErase();
-                    }
-                    else
-                    {
-                        mTries = 0;
-                        SendSetup();
+                        DisplayStatusMessage("83 00 data " + PayloadText(message) + " is not a limit record. Defaults kept.", StatusMessageType.USER);
+                        ContinueAfterTiming();
                     }
 
+                    return true;
+                case Step.SetTiming:
+                    if (!positive)
+                    {
+                        string refused = "83 03 was refused (" + KWP2000CommInterface.GetResponseCodeString(responseCode) + "). Timing defaults kept.";
+                        if (mProbe)
+                        {
+                            FinishProbe(FirstWakeProbeResult.Refused, refused + " Erase did not start.");
+                            return true;
+                        }
+
+                        DisplayStatusMessage(refused, StatusMessageType.USER);
+                        ContinueAfterTiming();
+                        return true;
+                    }
+
+                    KWP2000CommInterface.CurrentTimingParameterMode = KWP2000Interface.TimingParameterMode.Limits;
+                    KWP2000CommInterface.CurrentTimingParameters = mLimits;
+                    if (mProbe)
+                    {
+                        DisplayStatusMessage("Set timing: " + mLimits + ". Erase does not start.", StatusMessageType.USER);
+                        mLimitIdent = 0;
+                        SendLimitIdent();
+                        return true;
+                    }
+
+                    DisplayStatusMessage("Set timing: " + mLimits + ".", StatusMessageType.USER);
+                    ContinueAfterTiming();
+                    return true;
+                case Step.LimitIdent:
+                    NoteLimitIdent(message, positive);
                     return true;
                 case Step.Erase:
                     if (negative && (responseCode == (byte)KWP2000ResponseCode.SecurityAccessDenied_SecurityAccessRequested))
@@ -1140,6 +1268,34 @@ namespace Communication
             SendMessage(mService, new byte[] { Idents[mIdent] });
         }
 
+        private void AdvanceIdent()
+        {
+            mIdent++;
+            if (mIdent < Idents.Length)
+            {
+                SendIdent();
+                return;
+            }
+
+            DisplayStatusMessage("OK. Idents finished. The speed byte has not been sent.", StatusMessageType.USER);
+            if (mProbe && BeforeKey && (InsteadOfSpeedByte != null) && (InsteadOfSpeedByte.Length > 0))
+            {
+                DisplayStatusMessage("The request goes out before the key.", StatusMessageType.USER);
+                SendInstead(InsteadOfSpeedByte);
+                return;
+            }
+
+            if (WantsKeyBeforeSession())
+            {
+                BeginSecurity(false);
+            }
+            else
+            {
+                DisplayStatusMessage("The speed byte goes out before the key.", StatusMessageType.USER);
+                SendSession();
+            }
+        }
+
         private void BeginSecurity(bool level1)
         {
             mLevel1 = level1;
@@ -1170,7 +1326,7 @@ namespace Communication
         private void SendSession()
         {
             byte speed = mSessionSpeeds[0];
-            DisplayStatusMessage("First wake flash baud tries: " + FirstWakeFlashCodec.BaudForSpeedByte(speed) + ".", StatusMessageType.USER);
+            DisplayStatusMessage(FirstWakeFlashCodec.SessionText(speed) + ".", StatusMessageType.PROGRESS);
             SendSession(speed);
         }
 
@@ -1365,7 +1521,7 @@ namespace Communication
                 }
                 else
                 {
-                    DisplayStatusMessage("First wake flash checksum matched.", StatusMessageType.USER);
+                    DisplayStatusMessage("Checksum matched. " + FirstWakeFlashCodec.SessionText(mSessionSpeed) + ".", StatusMessageType.PROGRESS);
                     ActionCompleted(true);
                 }
 
@@ -1707,6 +1863,69 @@ namespace Communication
             return what + " " + outcome + " No speed byte was sent.";
         }
 
+        private bool TrySendTimingSet(KWP2000Message message)
+        {
+            if (!FirstWakeFlashCodec.TimingSet(message.mData, out mLimits))
+            {
+                return false;
+            }
+
+            string erase = mProbe ? " Erase does not start." : "";
+            DisplayStatusMessage("Timing limits data " + PayloadText(message) + ". Setting " + mLimits + "." + erase, StatusMessageType.USER);
+            mStep = Step.SetTiming;
+            mService = (byte)KWP2000ServiceID.AccessTimingParameters;
+            SendMessage(mService, 0, AccessTimingParameters.CreateMessageData(AccessTimingParameters.TimingParameterIdentifier.SetValues, mLimits));
+            return true;
+        }
+
+        private void ContinueAfterTiming()
+        {
+            if (mWrite)
+            {
+                BeginErase();
+                return;
+            }
+
+            mTries = 0;
+            SendSetup();
+        }
+
+        private void SendLimitIdent()
+        {
+            byte option = KwpInfoIdent.AfterPartRefusal[mLimitIdent];
+            mStep = Step.LimitIdent;
+            mService = (byte)KWP2000ServiceID.ReadECUIdentification;
+            DisplayStatusMessage("Reading 1A " + option.ToString("X2") + " after the timing limits. Erase does not start.", StatusMessageType.USER);
+            SendMessage(mService, new byte[] { option });
+        }
+
+        private void NoteLimitIdent(KWP2000Message message, bool positive)
+        {
+            byte option = KwpInfoIdent.AfterPartRefusal[mLimitIdent];
+            string line;
+            if (!positive || (message.mData == null) || (message.mData.Length == 0) || (message.mData[0] != option))
+            {
+                line = "1A " + option.ToString("X2") + " was not answered.";
+            }
+            else
+            {
+                byte[] raw = new byte[message.mData.Length - 1];
+                Buffer.BlockCopy(message.mData, 1, raw, 0, raw.Length);
+                line = KWP2000IdentificationInfo.FormatLine(option, KWP2000IdentificationInfo.IdentValue(option, raw));
+            }
+
+            mLimitLines.Add(line);
+            DisplayStatusMessage(line, StatusMessageType.USER);
+            mLimitIdent++;
+            if (mLimitIdent < KwpInfoIdent.AfterPartRefusal.Length)
+            {
+                SendLimitIdent();
+                return;
+            }
+
+            FinishProbe(FirstWakeProbeResult.Accepted, "Timing limits are set. Idents were read. Erase did not start.");
+        }
+
         private void FinishProbeTiming(string outcome, string detail)
         {
             TimingText = outcome;
@@ -1758,6 +1977,8 @@ namespace Communication
         private bool mSpeedByteSent;
         private byte mBlock;
         private int mIdent;
+        private int mIdentRetried;
+        private bool mResumeIdent;
         private int mOffset;
         private int mTries;
         private int mLoggedPercent = -1;

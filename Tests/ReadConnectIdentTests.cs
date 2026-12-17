@@ -64,15 +64,17 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Idle_wait_message_counts_down()
+        public void Idle_wait_sample_counts_down()
         {
-            Assert.Equal("Waiting 4 s of 5.", KWP2000Interface.IdleWaitMessage(4, 5));
-            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 4 s of 5.", out int left, out int total));
-            Assert.Equal(4, left);
-            Assert.Equal(5, total);
-            Assert.True(KWP2000Interface.TryParseIdleWait("Waiting 0 s of 5.", out left, out total));
-            Assert.Equal(0, left);
-            Assert.False(KWP2000Interface.TryParseIdleWait("Waiting for the previous tester response timeout to expire.", out _, out _));
+            ProgressSample waiting = KWP2000Interface.IdleWait(4, 5);
+            Assert.Equal("Waiting 4s.", waiting.Text);
+            Assert.Equal(20f, waiting.Percent);
+            Assert.True(waiting.Pane);
+            Assert.True(waiting.HoldLine);
+
+            ProgressSample done = KWP2000Interface.IdleWait(0, 5);
+            Assert.Equal("Waiting 0s.", done.Text);
+            Assert.Equal(100f, done.Percent);
         }
 
         [Fact]
@@ -80,10 +82,32 @@ namespace NefMotoOpenSource.Tests
         {
             Assert.Equal(10, KWP2000Interface.SlowInitBitPercent(1, 10));
             Assert.Equal(100, KWP2000Interface.SlowInitBitPercent(10, 10));
-            Assert.Equal("Slow init 10%.", KWP2000Interface.SlowInitPercentMessage(10));
-            Assert.True(KWP2000Interface.TryParseSlowInitPercent("Slow init 10%.", out int percent));
-            Assert.Equal(10, percent);
-            Assert.False(KWP2000Interface.TryParseSlowInitPercent("Slow init done.", out _));
+
+            ProgressSample mid = KWP2000Interface.SlowInitProgress(10);
+            Assert.Equal("Address byte 10%", mid.Text);
+            Assert.Equal(10f, mid.Percent);
+            Assert.False(mid.Pane);
+            Assert.True(mid.HoldLine);
+
+            ProgressSample done = KWP2000Interface.SlowInitProgress(100);
+            Assert.Equal("Address byte sent.", done.Text);
+            Assert.Equal(100f, done.Percent);
+        }
+
+        [Fact]
+        public void Key_byte_parity_corrects_a_10400_frame()
+        {
+            Assert.False(KWP2000Interface.KeyByteHasOddParity(0x0A));
+            Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x0A));
+            Assert.Equal(0x75, (byte)~KWP2000Interface.KeyByteWithOddParity(0x0A));
+            Assert.True(KWP2000Interface.KeyByteHasOddParity(0x8A));
+            Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x8A));
+            Assert.True(KWP2000Interface.KeyByteHasOddParity(0x01));
+            Assert.Equal(0x01, KWP2000Interface.KeyByteWithOddParity(0x01));
+            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x8A));
+            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x0A));
+            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0xEF, 0x8F));
+            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(9600, 0x01, 0x8A));
         }
 
         [Fact]
@@ -124,12 +148,6 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void Otp_info_reads_the_idents_this_session_answers()
-        {
-            Assert.Equal(new byte[] { 0x94, 0x95, 0x9B, 0x9C }, FlashStatusReadOperation.Options);
-        }
-
-        [Fact]
         public void Option_lines_print_a_raw_ident_without_a_scaling_table()
         {
             var info = new KWP2000IdentificationInfo();
@@ -139,6 +157,9 @@ namespace NefMotoOpenSource.Tests
             List<string> lines = info.OptionLines(out bool ramProgram);
 
             Assert.False(ramProgram);
+            Assert.Equal("0x9B, Calibration Identifier: 8D0907557P   D02", lines[0]);
+            info.IdentOptionData[0x9B] = new byte[] { 0x38, 0x44, 0x30, 0x39, 0x30, 0x37, 0x35, 0x35, 0x37, 0x50, 0x20, 0x20, 0x20, 0x44, 0x30, 0x32, 0x6B, 0x18, 0x38, 0x44 };
+            lines = info.OptionLines(out ramProgram);
             Assert.Equal("0x9B, Calibration Identifier: 8D0907557P   D02", lines[0]);
             Assert.Equal("0x9C, Flash Status: 00 10 97 00 (attempts 16, successful 151)", lines[1]);
         }
@@ -162,10 +183,15 @@ namespace NefMotoOpenSource.Tests
         public void Held_ident_lines_keep_each_connect_block()
         {
             List<string> lines = KWP2000Interface.IdentLinesForPrint(
-                new[] { "PART      ", "1.8L R4 ENGINE" },
+                new[] { "PART      ", "1.8L R4 ENGINE", "MOTR AT D02" },
                 "PART      ");
 
-            Assert.Equal(new[] { "PART", "1.8L R4 ENGINE" }, lines);
+            Assert.Equal(new[]
+            {
+                "Part Number:      PART",
+                "Component String: 1.8L R4 ENGINE",
+                "                  MOTR AT D02",
+            }, lines);
         }
 
         [Fact]
@@ -173,7 +199,7 @@ namespace NefMotoOpenSource.Tests
         {
             List<string> lines = KWP2000Interface.IdentLinesForPrint(null, "PART      ");
 
-            Assert.Equal(new[] { "PART" }, lines);
+            Assert.Equal(new[] { "Part Number:      PART" }, lines);
         }
     }
 }

@@ -36,7 +36,24 @@ namespace Communication
         public const int ImmoOffset = 0x0C;
         public const byte ImmoEnabled = 0xA0;
         public const byte ImmoDisabled = 0x50;
+        public const byte ImmoNone = 0xF0;
+        public const int CopyStride = 0x60;
+        public const int RecordSize = 16;
+        public const int RecordsPerCopy = 6;
+        public const int SoftwareOffset = 0x18;
+        public const int SoftwareLength = 4;
+        public const int PartOffset = 0x50;
+        public const int PartLength = 12;
         public static readonly byte[] EepromMarker = { 0x12, 0x68, 0x30, 0x12 };
+
+        public enum Role
+        {
+            None,
+            Immo,
+            Software,
+            Part,
+            Checksum
+        }
 
         // True while the connect greeting is still inside the gap before another slow init.
         public static bool GreetingStillOpen(long startedTicks, long nowTicks, long ticksPerSecond, long limitMs)
@@ -76,17 +93,193 @@ namespace Communication
             }
 
             byte immo = eeprom[ImmoOffset];
-            string state = "unrecognized";
-            if (immo == ImmoEnabled)
-            {
-                state = "enabled";
-            }
-            else if (immo == ImmoDisabled)
-            {
-                state = "disabled";
-            }
+            string state = ImmoText(immo);
 
             return "24C02 marker found. Immo byte 0x" + immo.ToString("X2") + " (" + state + ").";
+        }
+
+        // Both copies of the marker. The boot-mode part dropdown is not consulted.
+        public static bool IsImage(byte[] image)
+        {
+            return (image != null)
+                && (image.Length == EepromSize)
+                && HasMarker(image, 0)
+                && HasMarker(image, CopyStride);
+        }
+
+        public static Role RoleAt(int offset)
+        {
+            if ((offset < 0) || (offset >= (CopyStride * 2)))
+            {
+                return Role.None;
+            }
+
+            int within = offset % CopyStride;
+            if ((within % RecordSize) >= 14)
+            {
+                return Role.Checksum;
+            }
+
+            if (within == ImmoOffset)
+            {
+                return Role.Immo;
+            }
+
+            if ((within >= SoftwareOffset) && (within < (SoftwareOffset + SoftwareLength)))
+            {
+                return Role.Software;
+            }
+
+            if ((within >= PartOffset) && (within < (PartOffset + PartLength)))
+            {
+                return Role.Part;
+            }
+
+            return Role.None;
+        }
+
+        public static bool RecordOk(byte[] image, int offset)
+        {
+            int sum = 0;
+            for (int i = 0; i < (RecordSize - 1); i++)
+            {
+                sum += image[offset + i];
+            }
+
+            return (sum + (image[offset + (RecordSize - 1)] << 8)) == 0xFFFF;
+        }
+
+        public static bool ChecksumsOk(byte[] image)
+        {
+            for (int copy = 0; copy < 2; copy++)
+            {
+                for (int record = 0; record < RecordsPerCopy; record++)
+                {
+                    if (!RecordOk(image, (copy * CopyStride) + (record * RecordSize)))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        public static string ImmoValue(byte[] image)
+        {
+            return Pair(ImmoText(image[ImmoOffset]), ImmoText(image[ImmoOffset + CopyStride]));
+        }
+
+        public static string SoftwareValue(byte[] image)
+        {
+            return Pair(
+                AsciiField(image, SoftwareOffset, SoftwareLength),
+                AsciiField(image, SoftwareOffset + CopyStride, SoftwareLength));
+        }
+
+        public static string PartValue(byte[] image)
+        {
+            return Pair(
+                AsciiField(image, PartOffset, PartLength),
+                AsciiField(image, PartOffset + CopyStride, PartLength));
+        }
+
+        public static string[] SummaryLines(byte[] image)
+        {
+            if (!IsImage(image))
+            {
+                if (!HasMarker(image, 0))
+                {
+                    return new[] { Describe(null) };
+                }
+
+                return new[] { Describe(image) };
+            }
+
+            return new[]
+            {
+                "Immo " + ImmoValue(image) + ".",
+                "Software " + SoftwareValue(image) + ".",
+                "Part " + PartValue(image) + ".",
+                ChecksumsOk(image) ? "24C02 record checksums OK." : "24C02 record checksums not OK."
+            };
+        }
+
+        private static bool HasMarker(byte[] image, int offset)
+        {
+            if ((image == null) || (offset < 0) || ((offset + EepromMarker.Length) > image.Length))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < EepromMarker.Length; i++)
+            {
+                if (image[offset + i] != EepromMarker[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static string ImmoText(byte value)
+        {
+            if (value == ImmoEnabled)
+            {
+                return "enabled";
+            }
+
+            if (value == ImmoDisabled)
+            {
+                return "disabled";
+            }
+
+            if (value == ImmoNone)
+            {
+                return "none";
+            }
+
+            return "unk";
+        }
+
+        private static string AsciiField(byte[] image, int offset, int length)
+        {
+            var chars = new char[length];
+            for (int i = 0; i < length; i++)
+            {
+                byte value = image[offset + i];
+                if ((value < 32) || (value > 126))
+                {
+                    return HexBytes(image, offset, length);
+                }
+
+                chars[i] = (char)value;
+            }
+
+            string text = new string(chars).Trim();
+            return (text.Length == 0) ? HexBytes(image, offset, length) : text;
+        }
+
+        private static string HexBytes(byte[] image, int offset, int length)
+        {
+            string text = "";
+            for (int i = 0; i < length; i++)
+            {
+                if (text.Length > 0)
+                {
+                    text += " ";
+                }
+
+                text += image[offset + i].ToString("X2");
+            }
+
+            return text;
+        }
+
+        private static string Pair(string primary, string copy)
+        {
+            return (primary == copy) ? primary : primary + " / " + copy;
         }
 
         // One 0xFC block. FF FF is the empty list. Each fault is code high, code low, status.

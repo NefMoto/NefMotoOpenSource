@@ -196,17 +196,29 @@ namespace Communication
                 {
                     case KWP2000ScalingTableRecordEntry.ScalingType.UnsignedNumeric:
                     {
-                        Debug.Assert(NumScalingBytes <= 4);
-                        UInt32 unsignedNumber = 0;
-
-                        for (int x = 0; x < NumScalingBytes; x++)
+                        byte[] slice = Slice(data, offset);
+                        var builder = new StringBuilder("0x");
+                        if (NumScalingBytes <= 4)
                         {
-                            unsignedNumber <<= 8;
-                            unsignedNumber |= data[x + offset];
+                            UInt32 unsignedNumber = 0;
+
+                            for (int x = 0; x < NumScalingBytes; x++)
+                            {
+                                unsignedNumber <<= 8;
+                                unsignedNumber |= data[x + offset];
+                            }
+
+                            builder.Append(unsignedNumber.ToString("X" + (NumScalingBytes * 2)));
+                        }
+                        else
+                        {
+                            for (int x = 0; x < slice.Length; x++)
+                            {
+                                builder.Append(slice[x].ToString("X2"));
+                            }
                         }
 
-                        int numDigits = NumScalingBytes * 2;
-                        valueString = "0x" + unsignedNumber.ToString("X" + numDigits);
+                        valueString = builder.ToString();
 
                         break;
                     }
@@ -252,19 +264,7 @@ namespace Communication
                     }
                     case KWP2000ScalingTableRecordEntry.ScalingType.BinaryCodedDecimal:
                     {
-                        var builder = new StringBuilder();
-
-                        for (int x = 0; x < NumScalingBytes; x++)
-                        {
-                            byte BCD = data[x + offset];
-
-                            byte highDigit = (byte)Math.Min(9, (BCD >> 4));
-                            byte lowDigit = (byte)Math.Min(9, (BCD & 0x0F));
-
-                            builder.Append(highDigit.ToString("D1") + lowDigit.ToString("D1"));
-                        }
-
-                        valueString = builder.ToString();
+                        valueString = KWP2000IdentificationInfo.HexOrBcd(Slice(data, offset));
 
                         break;
                     }
@@ -385,6 +385,13 @@ namespace Communication
 
         public ScalingType RecordScalingType { get; set; }
         public byte NumScalingBytes { get; set; }
+
+        private byte[] Slice(byte[] data, int offset)
+        {
+            var slice = new byte[NumScalingBytes];
+            Buffer.BlockCopy(data, offset, slice, 0, NumScalingBytes);
+            return slice;
+        }
     }
 
     public class KWP2000ScalingTableRecord
@@ -578,6 +585,20 @@ namespace Communication
             return retVal;
         }
 
+        // Table order, then flash status when the table omits it.
+        public byte[] OptionsToRead()
+        {
+            GetIdentificationOptionsInScalingTable(out byte[] identOptions);
+            var options = new List<byte>(identOptions);
+            byte flashStatus = (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber;
+            if (!options.Contains(flashStatus))
+            {
+                options.Add(flashStatus);
+            }
+
+            return options.ToArray();
+        }
+
         public bool GetScalingRecordForIdentificationOption(byte identificationOption, out KWP2000ScalingTableRecord record)
         {
             bool found = false;
@@ -687,16 +708,20 @@ namespace Communication
         public bool GetIdentificationOptionValue(byte identOption, out KWP2000IdentificationOptionValue optionValue)
         {
             optionValue = null;
-
-            KWP2000ScalingTableRecord scalingRecord;
-            if (ScalingTable.GetScalingRecordForIdentificationOption(identOption, out scalingRecord))
+            if (!IdentOptionData.TryGetValue(identOption, out byte[] raw))
             {
-                optionValue = new KWP2000IdentificationOptionValue();
-                optionValue.ValueData = IdentOptionData[identOption];
+                return false;
+            }
+
+            optionValue = new KWP2000IdentificationOptionValue();
+            optionValue.IdentOption = identOption;
+            optionValue.ValueData = raw;
+            if (ScalingTable.GetScalingRecordForIdentificationOption(identOption, out KWP2000ScalingTableRecord scalingRecord))
+            {
                 optionValue.ScalingData = scalingRecord.RecordData;
             }
 
-            return (optionValue != null);
+            return true;
         }
 
         public static string OptionName(byte identOption)
@@ -716,6 +741,11 @@ namespace Communication
             return identOptionEnum.ToString();
         }
 
+        public static string FormatLine(byte identOption, string value)
+        {
+            return "0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value;
+        }
+
         public List<string> OptionLines(out bool ramProgram)
         {
             var lines = new List<string>();
@@ -723,17 +753,9 @@ namespace Communication
             foreach (byte identOption in IdentOptionData.Keys)
             {
                 string value = "";
-                if (identOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
-                {
-                    value = KWP2000FlashStatus.Format(IdentOptionData[identOption]);
-                }
-                else if (GetIdentificationOptionValue(identOption, out KWP2000IdentificationOptionValue optionValue))
+                if (GetIdentificationOptionValue(identOption, out KWP2000IdentificationOptionValue optionValue))
                 {
                     value = optionValue.ToString();
-                }
-                else if (IdentOptionData.TryGetValue(identOption, out byte[] raw))
-                {
-                    value = Printable(raw);
                 }
 
                 if (!ramProgram && KWP2000RamProgramIdent.ContainsRamProgramIdent(value))
@@ -741,7 +763,7 @@ namespace Communication
                     ramProgram = true;
                 }
 
-                lines.Add("0x" + identOption.ToString("X2") + ", " + OptionName(identOption) + ": " + value);
+                lines.Add(FormatLine(identOption, value));
             }
 
             return lines;
@@ -750,6 +772,161 @@ namespace Communication
         public static string Printable(byte[] data)
         {
             return (data == null) ? "" : new string(data.Select(b => (char)b).Where(c => (c >= ' ') && (c < 0x7F)).ToArray()).Trim();
+        }
+
+        // ASCII text, or the raw bytes when the payload is not ASCII. 9B keeps the calibration line.
+        public static string IdentValue(byte option, byte[] raw)
+        {
+            if (raw == null)
+            {
+                return "";
+            }
+
+            if (option == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber)
+            {
+                return KWP2000FlashStatus.Format(raw);
+            }
+
+            if (option == (byte)KWP2000IdentificationOption.calibrationDate)
+            {
+                return CalibrationText(raw);
+            }
+
+            int end = raw.Length;
+            while ((end > 0) && ((raw[end - 1] == 0x00) || (raw[end - 1] == 0xFF) || (raw[end - 1] == 0x20)))
+            {
+                end--;
+            }
+
+            int start = 0;
+            while ((start < end) && ((raw[start] == 0x00) || (raw[start] == 0x20)))
+            {
+                start++;
+            }
+
+            for (int i = start; i < end; i++)
+            {
+                if ((raw[i] < 0x20) || (raw[i] >= 0x7F))
+                {
+                    start = end;
+                    break;
+                }
+            }
+
+            return (start == end) ? HexOrBcd(raw) : System.Text.Encoding.ASCII.GetString(raw, start, end - start);
+        }
+
+        // Digits and (BCD) when every nibble is 0-9. Otherwise the bytes.
+        public static string HexOrBcd(byte[] data)
+        {
+            if ((data == null) || (data.Length == 0))
+            {
+                return "";
+            }
+
+            return TryBcd(data, out string text) ? text : HexBytes(data);
+        }
+
+        public static bool TryBcd(byte[] data, out string text)
+        {
+            text = "";
+            if ((data == null) || (data.Length == 0))
+            {
+                return false;
+            }
+
+            var digits = new System.Text.StringBuilder(data.Length * 2);
+            for (int i = 0; i < data.Length; i++)
+            {
+                int high = data[i] >> 4;
+                int low = data[i] & 0x0F;
+                if ((high > 9) || (low > 9))
+                {
+                    return false;
+                }
+
+                digits.Append((char)('0' + high));
+                digits.Append((char)('0' + low));
+            }
+
+            text = digits + " (BCD)";
+            return true;
+        }
+
+        public static string HexBytes(byte[] data)
+        {
+            return ((data == null) || (data.Length == 0)) ? "" : string.Join(" ", data.Select(b => b.ToString("X2")));
+        }
+
+        // Letters, digits, and spaces, stopping at the first other byte.
+        // A version of one letter, digits, and one more letter keeps the letter and the digits.
+        public static string CalibrationText(byte[] data)
+        {
+            if (data == null)
+            {
+                return "";
+            }
+
+            var text = new System.Text.StringBuilder();
+            for (int i = 0; i < data.Length; i++)
+            {
+                char c = (char)data[i];
+                if (!IsCalibrationChar(c))
+                {
+                    break;
+                }
+
+                text.Append(c);
+            }
+
+            string printable = text.ToString().Trim();
+            int space = printable.IndexOf(' ');
+            if (space < 0)
+            {
+                return printable;
+            }
+
+            int token = space;
+            while ((token < printable.Length) && (printable[token] == ' '))
+            {
+                token++;
+            }
+
+            int end = token;
+            while ((end < printable.Length) && (printable[end] != ' '))
+            {
+                end++;
+            }
+
+            if ((end > token + 2) && IsLetter(printable[token]) && IsLetter(printable[end - 1]) && AllDigits(printable, token + 1, end - 1))
+            {
+                end--;
+            }
+
+            return printable.Substring(0, end);
+        }
+
+        static bool IsCalibrationChar(char c)
+        {
+            return IsLetter(c) || ((c >= '0') && (c <= '9')) || (c == ' ');
+        }
+
+        static bool IsLetter(char c)
+        {
+            return ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z'));
+        }
+
+        static bool AllDigits(string text, int start, int end)
+        {
+            for (int i = start; i < end; i++)
+            {
+                if ((text[i] < '0') || (text[i] > '9'))
+                {
+                    return false;
+                }
+            }
+
+            return start < end;
         }
     }
 
@@ -774,13 +951,19 @@ namespace Communication
         }
         private byte[] _ScalingData;
         private KWP2000ScalingTableRecord ScalingRecord;
+        private byte mIdentOption;
 
         [XmlIgnore]
         public byte IdentOption
         {
             get
             {
-                return ScalingRecord.IdentOption;
+                return (ScalingRecord != null) ? ScalingRecord.IdentOption : mIdentOption;
+            }
+
+            set
+            {
+                mIdentOption = value;
             }
         }
 
@@ -793,36 +976,53 @@ namespace Communication
 
         public static string GetValueAsString(KWP2000ScalingTableRecord scalingRecord, byte[] valueData)
         {
-            string result = null;
-
-            if (scalingRecord != null)
+            if (scalingRecord == null)
             {
-                List<string> valueStrings;
-                scalingRecord.GetStringsFromData(valueData, out valueStrings);
+                return null;
+            }
 
-                if (valueStrings != null)
+            // One field is the same string the CLI prints. A scaling type this tool does not
+            // decode is that string too. Several fields stay the scaling list.
+            if ((scalingRecord.Entries == null) || (scalingRecord.Entries.Count <= 1))
+            {
+                return KWP2000IdentificationInfo.IdentValue(scalingRecord.IdentOption, valueData);
+            }
+
+            string result = null;
+            List<string> valueStrings;
+            scalingRecord.GetStringsFromData(valueData, out valueStrings);
+            if (valueStrings != null)
+            {
+                foreach (var valueString in valueStrings)
                 {
-                    foreach (var valueString in valueStrings)
+                    if (valueString == "?")
                     {
-                        if (result == null)
-                        {
-                            result = "";
-                        }
-                        else
-                        {
-                            result += ", ";
-                        }
-
-                        result += valueString;
+                        return KWP2000IdentificationInfo.IdentValue(scalingRecord.IdentOption, valueData);
                     }
+
+                    if (result == null)
+                    {
+                        result = "";
+                    }
+                    else
+                    {
+                        result += ", ";
+                    }
+
+                    result += valueString;
                 }
             }
 
-            return result;
+            return result ?? KWP2000IdentificationInfo.IdentValue(scalingRecord.IdentOption, valueData);
         }
 
         public override string ToString()
         {
+            if ((ScalingRecord == null) || (IdentOption == (byte)KWP2000IdentificationOption.calibrationEquipmentSoftwareNumber))
+            {
+                return KWP2000IdentificationInfo.IdentValue(IdentOption, ValueData);
+            }
+
             return GetValueAsString(ScalingRecord, ValueData);
         }
 
