@@ -26,6 +26,7 @@ namespace NefMotoOpenSource.Tests
     public class Me7Eeprom95040FieldsTests
     {
         [Theory]
+        [InlineData(0x002, Me7Eeprom95040Fields.Role.None)]
         [InlineData(0x012, Me7Eeprom95040Fields.Role.ImmoStatus)]
         [InlineData(0x022, Me7Eeprom95040Fields.Role.ImmoStatus)]
         [InlineData(0x014, Me7Eeprom95040Fields.Role.ImmoState)]
@@ -48,6 +49,7 @@ namespace NefMotoOpenSource.Tests
         public void FormatValues_reads_the_dq_immo_pages()
         {
             var image = new byte[Me7Eeprom95040Checksum.EepromSize];
+            image[0x002] = 0x31;
             image[0x012] = 0x01;
             image[0x022] = 0x01;
             image[0x014] = 0xEC;

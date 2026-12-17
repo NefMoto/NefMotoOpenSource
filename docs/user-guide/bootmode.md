@@ -50,15 +50,21 @@ ME7.1 and ME7.5 have a pad pair for that net. Short the pads, or fit a switch ac
 
 ![ME7.1 boot pads](../images/me7.1-bootmode.png)
 
-ME7.1.1 boards differ. This one has a pad pair. On a board without them, ground flash pin 24. With the plugs to the right and the pin-1 mark at the top right of the flash, pin 24 is the second pin in from the left on the bottom edge.
+ME7.1.1 boards differ. This one has a pad pair. On a board without them, ground flash pin 24 as power comes up. With the plugs to the right and the pin-1 mark at the top right of the flash, pin 24 is the second pin in from the left on the bottom edge.
 
 ![ME7.1.1 boot pads](../images/me7.1.1-bootmode.png)
+
+An F27x with a 29F800BB needs one more pull. A 6.7k resistor runs from P0L.5 to the reset controller. With P0L.4 grounded, that resistor holds P0L.5 low, and the UART loader stays silent. Flash pin 23 is +5 V. A 4.7k from that pin to P0.5 holds P0L.5 high against the 6.7k. Boot mode reads this flash as id `0x2258` and uses the `29F800BB` layout.
+
+![F27x boot pull on an ME7.1.1](../images/me7.1.1-bootmode-F27x.png)
 
 Simos3 / EDC15 entry differs; use a pinout for that ECU.
 
 The app reports **Put ECU in boot mode** if the handshake never starts.
 
 If the loader core is already running (`0xAA`), the app uploads the flash driver and reads the flash type with `FC_GETSTATE`. A flash id from an earlier connect in this process is not reused. If that query fails, the app shows **Flash Type Not Detected** and flash read and write stay disabled. Disconnect, power-cycle to a full boot entry, and reconnect.
+
+A monitor this tool uploaded keeps the hello byte, and a later connect uses it. An unrecognized monitor prints `Reboot the ECU. This monitor was not uploaded by this tool.`
 
 ## Baud
 
@@ -91,6 +97,7 @@ On **Flashing**, the layout combo is **disabled**. Layout comes from the flash d
 - **`ecuflash bootmode reset`** sends command `0x32` and closes the port. It does not connect again. The boot pin is sampled on that reset. Held, the chip waits for the loader. Released, the chip starts from flash
 - **Verify Write** — checked, each programmed sector is checksummed after the write. Unchecked, a bootmode write does not checksum. A matching sector is still skipped before erase
 - **Verify Read** — checked, each transferred sector is checksummed after the read. Unchecked, a bootmode read does not checksum
+- `ecuflash bootmode read onchip LOW HIGH` reads 32768 bytes at `0x000000` and the on-chip flash from `0x018000` through the end `IDMEM` names. A 512 KB part stops at `0x08FFFF`. A 768 KB part reads through `0x0CFFFF`, and an 832 KB part through `0x0DFFFF`. The two larger maps include XFLASH at `0x090000`, so that read sets `XFLASHEN` and `XPEN` and leaves `ROMEN` set. It does not read the external flash chip. An `IDMEM` value that is not one of those sizes is not read. `bootmode info` prints `IDMANUF`, `IDCHIP`, `IDMEM`, `IDPROG`, and that window. `0x0403` is ST. `0x1820` is Infineon. A C167CS id selects P4.7. A read of zeros prints `not present`. `LOW` and `HIGH` are the output files. An existing file is left in place
 - Variant (ME7 vs Simos3 vs EDC15) is taken from the detected layout base (ME7 `0x800000`, Simos3/EDC15 `0x400000`). There is no separate variant dropdown.
 
 **File > Choose Flash File** still loads a `.bin` for write.
@@ -135,7 +142,7 @@ The chip select, peripheral, and part are remembered in `preferences.json`. The 
 
 The grid is read-only, 16 bytes per row. With no image loaded it stays on screen as grey `00`s for the selected part size, and the legend stays grey. A `95040` 512-byte image shows 32 rows. The legend then shows the Immo, SKC, `P0602`, and Lockout values, then Checksum **ok** in green or **not ok** in red. The SKC is page 3 bytes 2-3 (`0x032`, copy at `0x042`), little-endian, shown as 5 decimal digits, or **unset** when the bytes are `FF FF`. The word at `0x014`/`0x024` is the legend's immobiliser state field, not the SKC. The id `0x22` reader does not use that word. The ASCII column highlights the ECU part number at `0x1C2` (11 characters), both tool ID copies at `0x1E2` and `0x1F2` (6 characters), both VIN copies (`0xB5`–`0xB9` plus `0xD0`–`0xDB`, and `0xC5`–`0xC9` plus `0xE0`–`0xEB`), and both immobilizer IDs (`0xDC` plus `0xF0`–`0xFC`, and `0xEC` plus `0x100`–`0x10C`). Hover a highlighted character for the field name. Those addresses are offsets in the map window. Checksum color is columns 14 and 15 of each full page in that window. A non-printable byte is `.`. A `95P08` or `95160` image uses that legend on the map window. Bytes after the window are plain hex, labeled with the chip offset. Any other part size is plain hex, with a grey legend.
 
-**Load EEPROM File** displays a file of the selected part size. **Read EEPROM** dumps the chip and shows it. It does not ask for confirmation. A 512-byte read on P6.3 whose every checksummed page fails suggests trying a `95P08`. A `95160`, 2048 bytes, is the other part on that pin. A bootmode read whose selected size is over 512 bytes checks the first 512 as a 95040. A `95P08` or `95160` reports those page checksums as ok or how many failed. For any other part, a match says the chip looks like a 95040 and names the selected part. When they do not match and page 0 byte 15 is not `0x5A`, the status says the size is unverified. **Save EEPROM File** writes the image on screen to a `.bin`. None of those program the chip.
+**Load EEPROM File** displays a file of the selected part size. **Read EEPROM** dumps the chip and shows it. It does not ask for confirmation. A 512-byte read on P6.3 whose every checksummed page fails says `Try --95P08 (1kB).` A `95160`, 2048 bytes, is the other part on that pin. A bootmode read whose selected size is over 512 bytes checks the first 512 as a 95040. A `95P08` or `95160` reports those page checksums as ok or how many failed. For any other part, a match says the chip looks like a 95040 and names the selected part. When they do not match and page 0 byte 15 is not `0x5A`, the status says the size is unverified. **Save EEPROM File** writes the image on screen to a `.bin`. None of those program the chip.
 
 **Write EEPROM** programs that image. It stays disabled until the image length matches the selected part. Immobilizer / VIN / adaptations can change. If data-page checksums are invalid on a `95040`, a `95P08`, or a `95160`:
 
@@ -147,13 +154,13 @@ A ME7.1.1 P6.3 session also holds P6.4 low, and releases it high when the read o
 
 **Immo Off** edits a `95040` 512-byte image, a `95P08` 1024-byte image, or a `95160` 2048-byte image on screen only. **Reset Lockout** and **Clear P0602** edit a `95040`, a `95P08`, or a `95160`. On any other device they stay disabled. Each stays disabled when no image is loaded. **Reset Lockout** also stays disabled when the lockout bytes are already `00 00`. When immo is already off, that button reads **Immo On**. When bit 7 is already clear, that button reads **Set P0602**. The legend sits under the hex. Read, load, save, and edit results are lines in the status window. A line under the legend says a write is still pending. **Backup before write** starts on and is remembered in `preferences.json`. When it is on, a pending edit asks for a `.bin` of the image from before those edits. **Verify Write** applies.
 
-- **Immo Off** on a `95040`, a `95P08`, or a `95160` sets map `0x012` and `0x022` to `0x02`. Both copies must match. **Immo On** sets that pair to `0x01` when both are `0x02`. Page 1 and page 2 checksums are corrected. Bytes outside the map window stay. Most ME7.1, and ME7.5, compare the selected copy with `0x02`. Both flags clear leaves `0x012`, which this edit changes. Some ME7.1 images copy those bytes and do not compare them with `0x02`. On ME7.1.1 a clear status flag selects `0x002`, which this edit does not change. See [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md).
+- **Immo Off** on a `95040`, a `95P08`, or a `95160` sets `0x012` and `0x022` to `0x02` when each is `0x01`. `0x02` and `0x04` stay. Any other value at either byte refuses the edit. **Immo On** sets that pair back to `0x01` when both are `0x02`. Page 1 and page 2 checksums are corrected when those bytes change. `0x002` stays. Bytes outside the map window stay. A `07K906032` image with that part number at `0x142`, whose pair is not `0x01`, `0x02`, or `0x04`, writes `0x33` at `0x00C` and `0x01C` instead. Immo Off refuses before any write when every checksummed page fails, or when the only miss is page 31 and that page matches with bit 6 clear, and names the part to try. See [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md).
 - **Reset Lockout** sets `0x1EC`–`0x1ED` and `0x1FC`–`0x1FD` to `00 00`. The `P0602` flag and counters stay. Page 30 and page 31 checksums are corrected when those bytes change.
 - **Clear P0602** clears bit 7 at `0x1E8` and `0x1F8`. **Set P0602** sets that bit. Other bits, counters, and lockout bytes stay. Page 30 and page 31 checksums are corrected when those bytes change.
 
-`ecuflash bootmode eeprom read eeprom.bin` reads the chip and saves that file. It does not write. `ecuflash bootmode eeprom write eeprom.bin` writes that file and asks before connecting. The same part flags apply. The file length must match the part, and the write does not change checksums.
+`ecuflash bootmode eeprom read eeprom.bin` reads the chip and saves that file. It does not write. A match prints the page checksum OK line. A mismatch is reported and the file is still saved. Page 31 names `--95160 (2kB)`. A few bad pages mean the image is damaged. Every page failing can be the wrong part or an image with no checksums. `ecuflash bootmode eeprom write eeprom.bin` writes that file and asks before writing. With no part flag the CLI chooses the part and pin. A pin that does not answer is tried as the other ME7 select, P4.7 or P6.3. A flag forces that part. The file length must match the part, and the write does not change checksums.
 
-`ecuflash bootmode immo off` reads the chip, sets those immo bytes, saves the previous image, and writes the chip. The default preset is `95040` on P4.7. `--95P08`, `--95080`, and `--95160` select those parts on P6.3. The part letters are not case sensitive. `--95040` is the default part. A trailing FILE chooses the backup. An existing file is left in place and the chip is not written. See [Flashing — Command line](flashing.md#command-line).
+`ecuflash bootmode immo off` reads the chip, sets those immo bytes, saves the previous image, and writes the chip. With no part flag the CLI reads the chip and chooses the part and pin. `--95040` forces that part on P4.7. `--95P08`, `--95080`, and `--95160` select those parts on P6.3. The part letters are not case sensitive. A trailing FILE chooses the backup. An existing file is left in place and the chip is not written. See [Flashing — Command line](flashing.md#command-line).
 
 `ecuflash bootmode lockout clear` reads the chip, clears those lockout bytes, saves the previous image, and writes the chip. The same part flags apply. A trailing FILE chooses the backup. An existing file is left in place and the chip is not written. If the lockout bytes are already `00 00`, the chip is not written. See [Flashing — Command line](flashing.md#command-line).
 

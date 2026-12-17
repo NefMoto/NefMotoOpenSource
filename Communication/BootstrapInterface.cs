@@ -35,7 +35,7 @@ namespace Communication
     /// Logs every failure path; check log line immediately before high-level message for reason. Compare failing run (e.g. CH340) to success (e.g. FTDI) line-by-line.
     /// </summary>
     /// <remarks>
-    /// <para><b>State:</b> DeviceID 0xAA = core already running. LastKnownFlashDeviceID is this connection's FC_GETSTATE result and is cleared on disconnect. A running core always gets LoadFlashDriver plus FC_GETSTATE. A flash id from an earlier connect is not reused.</para>
+    /// <para><b>State:</b> DeviceID 0xAA = core already running. A hello this tool uploaded is stored after the runtime and restored into LastKnownDeviceID. LastKnownFlashDeviceID is this connection's FC_GETSTATE result and is cleared on disconnect. A running core always gets LoadFlashDriver plus FC_GETSTATE. A flash id from an earlier connect is not reused.</para>
     /// <para><b>Limitations:</b> A range checksum is uploaded to 0xF840 and called directly. Flash ID query uses the ME7 driver and bus setup.</para>
     /// <para><b>I/O:</b> SendBytes/ReceiveBytes loop until full count or timeout; ReceiveBytes Math.Max(minTimeoutMs, numBytes*3) ms (default min 1000; MiniMon_Call uses 3000 to match C167BootTool ser.timeout=3); Write timeout ~data.Length*5 ms for echo.</para>
     /// <para><b>Troubleshooting:</b> 0xFD (NAK) vs 0xEA often baud/timing; FTDI more reliable. Connection failed: "Put ECU in boot mode". Core running and FC_GETSTATE failed: flashing UI dialog "Flash Type Not Detected", then "Disconnect, power-cycle ECU to full boot mode, reconnect to detect flash type."</para>
@@ -316,7 +316,7 @@ namespace Communication
 
         /// <summary>
         /// The last known actual device ID (excluding 0xAA status code).
-        /// This is stored when we get a real device ID and can be used when core is already running.
+        /// Set from a real hello, or restored from the RAM slot when the hello is 0xAA.
         /// </summary>
         public byte LastKnownDeviceID
         {
@@ -803,7 +803,54 @@ namespace Communication
             }
 
             DisplayStatusMessage("Communication test successful. Bootmode connection established.", StatusMessageType.PROGRESS);
+            NoteCpuId(miniMonProgram.Length, deviceID);
             return true;
+        }
+
+        void NoteCpuId(int monitorLength, byte deviceID)
+        {
+            const byte alreadyRunning = 0xAA;
+            if (deviceID == alreadyRunning)
+            {
+                if (!ReadCpuId(monitorLength) && (LastKnownDeviceID == 0))
+                {
+                    DisplayStatusMessage(BootmodeCpuId.RebootMessage, StatusMessageType.PROGRESS);
+                }
+
+                return;
+            }
+
+            if (BootmodeCpuId.IsHello(deviceID) && !WriteCpuId(monitorLength, deviceID))
+            {
+                DisplayStatusMessage("CPU id was not saved.", StatusMessageType.LOG);
+            }
+        }
+
+        bool ReadCpuId(int monitorLength)
+        {
+            uint address = BootmodeCpuId.SlotAddress(monitorLength);
+            uint magic;
+            uint packed;
+            if (!MiniMon_ReadWord(address, out magic) || !MiniMon_ReadWord(address + 2, out packed))
+            {
+                return false;
+            }
+
+            byte id;
+            if (!BootmodeCpuId.TryDecode((ushort)magic, (ushort)packed, out id))
+            {
+                return false;
+            }
+
+            LastKnownDeviceID = id;
+            return true;
+        }
+
+        bool WriteCpuId(int monitorLength, byte id)
+        {
+            uint address = BootmodeCpuId.SlotAddress(monitorLength);
+            return MiniMon_WriteWord(address, BootmodeCpuId.Magic)
+                && MiniMon_WriteWord(address + 2, BootmodeCpuId.Pack(id));
         }
 
         /// <summary>
@@ -2004,67 +2051,229 @@ namespace Communication
                 return false;
             }
 
+            if (!ReadCpuMemory(actualStartAddress, size, out data, progressCallback, sectorNumber, totalSectors))
+            {
+                return false;
+            }
+
+            DisplayStatusMessage($"External flash read completed successfully: {size} bytes read from offset 0x{startAddress:X6}", StatusMessageType.LOG);
+            return true;
+        }
+
+        /// <summary>
+        /// On-chip window at CPU 0x000000. 32768 bytes. Corpus name *-000000.bin.
+        /// </summary>
+        public const uint OnChipLowAddress = 0x000000;
+
+        public const uint OnChipLowSize = 0x8000;
+
+        /// <summary>On-chip window at CPU 0x018000. The length comes from IDMEM.</summary>
+        public const uint OnChipHighAddress = 0x018000;
+
+        /// <summary>
+        /// Read the identification ESFRs. Retries while IDMEM bits 15 and 14 are set.
+        /// </summary>
+        public bool TryReadF27xIdentification(out F27xIdentification.Chip chip)
+        {
+            chip = null;
+            if (!IsConnected())
+            {
+                DisplayStatusMessage("Not connected to ECU. Cannot read the identification registers.", StatusMessageType.USER);
+                return false;
+            }
+
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                if (!TryCaptureF27xIdentification(out chip))
+                {
+                    return false;
+                }
+
+                if ((chip.Mem & 0xC000) == 0)
+                {
+                    break;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>ROMEN set, so the internal flash is mapped. Does not write SYSCON.</summary>
+        public bool OnChipRomIsEnabled()
+        {
+            return SysconKeepsOnChipRom(out _);
+        }
+
+        /// <summary>
+        /// Set XFLASHEN, then XPEN. Leaves ROMEN as it was. XPERCON is not written while XPEN is set.
+        /// </summary>
+        public bool TryEnableXflash(ushort xpercon)
+        {
+            if (!SysconKeepsOnChipRom(out ushort syscon))
+            {
+                return false;
+            }
+
+            if ((xpercon & F27xIdentification.XflashEnMask) == 0)
+            {
+                bool clearedXpen = false;
+                if ((syscon & F27xIdentification.XpenMask) != 0)
+                {
+                    if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon & ~F27xIdentification.XpenMask)))
+                    {
+                        DisplayStatusMessage("Failed to clear XPEN before writing XPERCON.", StatusMessageType.USER);
+                        return false;
+                    }
+
+                    clearedXpen = true;
+                }
+
+                ushort enabled = (ushort)(xpercon | F27xIdentification.XflashEnMask);
+                if (!MiniMon_WriteWord(F27xIdentification.ResultAddress, enabled) || !RunEsfrRoutine(F27xIdentification.WriteXperconImage))
+                {
+                    if (clearedXpen)
+                    {
+                        MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | F27xIdentification.XpenMask));
+                    }
+
+                    DisplayStatusMessage("Failed to set XFLASHEN.", StatusMessageType.USER);
+                    return false;
+                }
+            }
+
+            if (!MiniMon_WriteWord(SYSCON_Addr, (ushort)(syscon | F27xIdentification.XpenMask)))
+            {
+                DisplayStatusMessage("Failed to set XPEN.", StatusMessageType.USER);
+                return false;
+            }
+
+            if (!TryCaptureF27xIdentification(out F27xIdentification.Chip check) || ((check.Xpercon & F27xIdentification.XflashEnMask) == 0))
+            {
+                DisplayStatusMessage("XFLASHEN did not stay set.", StatusMessageType.USER);
+                return false;
+            }
+
+            DisplayStatusMessage("XFLASHEN and XPEN are set. ROMEN stays set.", StatusMessageType.PROGRESS);
+            return true;
+        }
+
+        bool TryCaptureF27xIdentification(out F27xIdentification.Chip chip)
+        {
+            chip = null;
+            if (!RunEsfrRoutine(F27xIdentification.ReadImage))
+            {
+                return false;
+            }
+
+            if (!MiniMon_ReadBlock(F27xIdentification.ResultAddress, 10, out byte[] raw) || (raw == null) || (raw.Length != 10))
+            {
+                DisplayStatusMessage("Identification registers were not read.", StatusMessageType.USER);
+                return false;
+            }
+
+            chip = F27xIdentification.Decode(raw);
+            return true;
+        }
+
+        bool SysconKeepsOnChipRom(out ushort syscon)
+        {
+            syscon = 0;
+            if (!MiniMon_ReadWord(SYSCON_Addr, out uint word))
+            {
+                DisplayStatusMessage("SYSCON was not read.", StatusMessageType.USER);
+                return false;
+            }
+
+            syscon = (ushort)word;
+            if ((syscon & F27xIdentification.RomEnMask) == 0)
+            {
+                DisplayStatusMessage("SYSCON ROMEN is clear (0x" + syscon.ToString("X4") + "). On-chip flash is not mapped.", StatusMessageType.USER);
+                return false;
+            }
+
+            return true;
+        }
+
+        bool RunEsfrRoutine(byte[] image)
+        {
+            if (!MiniMon_WriteBlock(F27xIdentification.RoutineAddress, image, out byte functionResult))
+            {
+                DisplayStatusMessage("Failed to upload the identification routine (result=0x" + functionResult.ToString("X2") + ").", StatusMessageType.USER);
+                return false;
+            }
+
+            byte[] registers = new byte[16];
+            if (!MiniMon_Call(F27xIdentification.RoutineAddress, registers, out _))
+            {
+                DisplayStatusMessage("Identification routine did not return.", StatusMessageType.USER);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Read CPU addresses through MiniMon. Does not write SYSCON or the external-flash bus.
+        /// </summary>
+        public bool ReadCpuMemory(uint address, uint size, out byte[] data, Action<uint, uint> progressCallback = null, int sectorNumber = 0, int totalSectors = 0)
+        {
+            data = null;
+
+            if (!IsConnected())
+            {
+                DisplayStatusMessage("Not connected to ECU. Cannot read memory.", StatusMessageType.USER);
+                return false;
+            }
+
+            if ((size == 0) || (size > int.MaxValue) || (address + size < address))
+            {
+                DisplayStatusMessage("Invalid read size: " + size + " bytes at 0x" + address.ToString("X6") + ".", StatusMessageType.USER);
+                return false;
+            }
+
             data = new byte[size];
-            uint totalBytesRead = 0;
             uint offset = 0;
             ushort blockSize = DefaultBlockLength;
-            int totalBlocks = (int)((size + blockSize - 1) / blockSize);
-
-            // Read flash in blocks
-            int blockNumber = 0;
             while (offset < size)
             {
-                blockNumber++;
-                // Adjust block size for last block
                 ushort currentBlockSize = blockSize;
                 if ((size - offset) < blockSize)
                 {
                     currentBlockSize = (ushort)(size - offset);
                 }
 
-                uint currentAddress = actualStartAddress + offset;
+                uint currentAddress = address + offset;
                 byte[] blockData;
-
                 if (!MiniMon_ReadBlock(currentAddress, currentBlockSize, out blockData))
                 {
-                    DisplayStatusMessage($"Failed to read flash block {blockNumber} at address 0x{currentAddress:X6} (offset 0x{offset:X6})", StatusMessageType.USER);
-                    DisplayStatusMessage($"ReadExternalFlash: Block {blockNumber} read failed at address 0x{currentAddress:X6}", StatusMessageType.LOG);
+                    DisplayStatusMessage($"Failed to read memory at 0x{currentAddress:X6}.", StatusMessageType.USER);
+                    data = null;
                     return false;
                 }
 
-                if (blockData == null || blockData.Length != currentBlockSize)
+                if ((blockData == null) || (blockData.Length != currentBlockSize))
                 {
-                    DisplayStatusMessage($"ReadExternalFlash: Block {blockNumber} data length mismatch: expected {currentBlockSize}, got {(blockData?.Length ?? 0)}", StatusMessageType.LOG);
-                    DisplayStatusMessage($"Failed to read flash block {blockNumber}: data length mismatch", StatusMessageType.USER);
+                    DisplayStatusMessage($"Failed to read memory at 0x{currentAddress:X6}: length mismatch.", StatusMessageType.USER);
+                    data = null;
                     return false;
                 }
 
                 Array.Copy(blockData, 0, data, (int)offset, currentBlockSize);
-                totalBytesRead += currentBlockSize;
                 offset += currentBlockSize;
-
-                // Report progress
-                if (progressCallback != null)
+                progressCallback?.Invoke(offset, size);
+                if ((offset % (blockSize * 10) == 0) || (offset >= size))
                 {
-                    progressCallback(totalBytesRead, size);
-                }
-
-                // Update status message periodically (no % symbol - that's reserved for overall progress)
-                // Show sector progress and bytes read in current sector
-                if (offset % (blockSize * 10) == 0 || offset >= size)
-                {
-                    if (sectorNumber > 0 && totalSectors > 0)
+                    if ((sectorNumber > 0) && (totalSectors > 0))
                     {
                         DisplayStatusMessage($"Reading flash: {sectorNumber}/{totalSectors} sectors, {offset}/{size} bytes in sector", StatusMessageType.LOG);
                     }
                     else
                     {
-                        DisplayStatusMessage($"Reading flash: {offset}/{size} bytes", StatusMessageType.LOG);
+                        DisplayStatusMessage($"Reading 0x{address:X6}: {offset}/{size} bytes", StatusMessageType.LOG);
                     }
                 }
             }
 
-            DisplayStatusMessage($"External flash read completed successfully: {size} bytes read from offset 0x{startAddress:X6}", StatusMessageType.LOG);
             return true;
         }
 
@@ -2775,26 +2984,37 @@ namespace Communication
         }
 
         /// <summary>
+        /// Prepare the driver and read one window. The length stays within one driver block.
+        /// </summary>
+        public bool ReadEepromWindow(BootmodeEepromSettings settings, uint offset, ushort length, out byte[] data, out ushort driverState)
+        {
+            data = null;
+            driverState = 0;
+            if (settings == null || length == 0 || length > DefaultBlockLength)
+            {
+                DisplayStatusMessage("ReadEepromWindow: invalid settings or length.", StatusMessageType.USER);
+                return false;
+            }
+
+            byte[] window = null;
+            bool ok = UseEepromDriver(settings, out driverState, delegate
+            {
+                return ReadEepromBlock(offset, length, settings.EepromType, out window);
+            });
+            data = ok ? window : null;
+            return data != null;
+        }
+
+        /// <summary>
         /// Prepare driver and read the full EEPROM image (default 512 B in 0x200 chunks).
         /// </summary>
         public bool ReadEeprom(BootmodeEepromSettings settings, out byte[] data, out ushort driverState, Action<uint, uint> progress = null)
         {
             data = null;
             driverState = 0;
-
-            if (!PrepareEepromDriver(settings, out driverState))
+            byte[] image = null;
+            bool ok = UseEepromDriver(settings, out driverState, delegate
             {
-                return false;
-            }
-
-            bool sessionPin = false;
-            try
-            {
-                if (!BeginEepromSessionPin(settings, out sessionPin))
-                {
-                    return false;
-                }
-
                 uint size = settings.Size;
                 if (size == 0)
                 {
@@ -2802,29 +3022,17 @@ namespace Communication
                     return false;
                 }
 
-                data = new byte[size];
+                image = new byte[size];
                 BootmodeEepromTransfer.Choice choice;
                 if (!BootmodeEepromTransfer.TryChoose(settings.Periph, settings.EepromType, out choice))
                 {
-                    data = null;
                     return false;
                 }
 
-                if (!TransferEepromBlocks(settings.EepromType, data, size, writing: false, choice.ReadBlockLength, progress))
-                {
-                    data = null;
-                    return false;
-                }
-
-                return true;
-            }
-            finally
-            {
-                if (sessionPin)
-                {
-                    EndEepromSessionPin();
-                }
-            }
+                return TransferEepromBlocks(settings.EepromType, image, size, writing: false, choice.ReadBlockLength, progress);
+            });
+            data = ok ? image : null;
+            return data != null;
         }
 
         /// <summary>
@@ -2844,20 +3052,9 @@ namespace Communication
                 return false;
             }
 
-            ushort state;
-            if (!PrepareEepromDriver(settings, out state))
+            ushort state = 0;
+            return UseEepromDriver(settings, out state, delegate
             {
-                return false;
-            }
-
-            bool sessionPin = false;
-            try
-            {
-                if (!BeginEepromSessionPin(settings, out sessionPin))
-                {
-                    return false;
-                }
-
                 uint size = (uint)data.Length;
                 BootmodeEepromTransfer.Choice choice;
                 if (!BootmodeEepromTransfer.TryChoose(settings.Periph, settings.EepromType, out choice))
@@ -2906,6 +3103,26 @@ namespace Communication
 
                 DisplayStatusMessage("Write EEPROM OK: " + size + " bytes" + EepromStateNote(choice, state) + ".", StatusMessageType.USER);
                 return true;
+            });
+        }
+
+        bool UseEepromDriver(BootmodeEepromSettings settings, out ushort driverState, Func<bool> body)
+        {
+            driverState = 0;
+            if ((settings == null) || !PrepareEepromDriver(settings, out driverState))
+            {
+                return false;
+            }
+
+            bool sessionPin = false;
+            try
+            {
+                if (!BeginEepromSessionPin(settings, out sessionPin))
+                {
+                    return false;
+                }
+
+                return body();
             }
             finally
             {

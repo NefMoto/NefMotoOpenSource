@@ -48,7 +48,33 @@ namespace Communication
                 Add(entries, "Device ID", "0x" + deviceID.ToString("X2") + " (" + DeviceName(deviceID) + ")");
             }
 
-            Add(entries, "CPU Family", CpuFamily(actualDeviceID));
+            F27xIdentification.Chip chip;
+            bool identified = boot.TryReadF27xIdentification(out chip);
+            string family = CpuFamily(actualDeviceID);
+            if (identified && chip.Known)
+            {
+                family = "F27x (" + chip.VariantText() + ")";
+            }
+            else if (identified && chip.IsC167Cs)
+            {
+                family = chip.VariantText();
+            }
+
+            Add(entries, "CPU Family", family);
+            if (identified && chip.RegistersRead)
+            {
+                Add(entries, "IDMANUF (F07Eh)", chip.ManufText());
+                Add(entries, "IDCHIP (F07Ch)", chip.ChipText());
+                Add(entries, "IDMEM (F07Ah)", chip.MemText());
+                Add(entries, "IDPROG (F078h)", chip.ProgText());
+            }
+            else if (identified)
+            {
+                Add(entries, "Identification registers", chip.Reason);
+            }
+
+            Add(entries, "On-chip flash", identified ? chip.WindowText() : "Identification registers were not read");
+
             AddWord(entries, boot, 0x00FF12, "SYSCON Register (0x00FF12)", FormatSyscon);
             AddWord(entries, boot, 0x00FF0C, "BUSCON0 Register (0x00FF0C)", FormatBuscon);
             AddWord(entries, boot, 0x00FF14, "BUSCON1 Register (0x00FF14)", FormatBuscon);
@@ -139,7 +165,7 @@ namespace Communication
                 case 0xA5: return "C167 (Old)";
                 case 0xB5: return "C165";
                 case 0xC5: return "C167";
-                case 0xD5: return "C167 (With ID) / ST10";
+                case 0xD5: return "identification registers present";
                 case 0xAA: return "Core Already Running";
                 default: return "Unknown";
             }
@@ -153,8 +179,8 @@ namespace Communication
                 case 0xA5: return "C16x Family (C167 Old)";
                 case 0xB5: return "C16x Family (C165)";
                 case 0xC5: return "C16x Family (C167)";
-                case 0xD5: return "C16x/ST10 Family (C167 with ID or ST10)";
-                case 0xAA: return "C16x/ST10 Family (Cannot determine specific variant - Core Already Running)";
+                case 0xD5: return "identification registers present";
+                case 0xAA: return "core already running";
                 default: return "Unknown CPU Family";
             }
         }

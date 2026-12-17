@@ -279,13 +279,49 @@ namespace NefMotoOpenSource.Tests
             var failed = Me7Eeprom95040Checksum.Validate(blank);
             var p63 = Pin(6, 3);
 
-            Assert.Equal("Try 95P08, 1024 bytes.", Me7Eeprom95040Checksum.P63SizeAdvice(p63, failed));
+            Assert.Equal("Try --95P08 (1kB).", Me7Eeprom95040Checksum.P63SizeAdvice(p63, failed));
             Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(Pin(4, 7), failed));
 
             byte[] almost = BuildImageWithValidChecksums();
             Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(p63, Me7Eeprom95040Checksum.Validate(almost)));
             almost[1 * 16 + 14] ^= 0xFF;
             Assert.Null(Me7Eeprom95040Checksum.P63SizeAdvice(p63, Me7Eeprom95040Checksum.Validate(almost)));
+        }
+
+        [Fact]
+        public void ImmoPartAdvice_names_both_16_bit_parts_when_every_page_fails()
+        {
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            Array.Fill(blank, (byte)0xFF);
+
+            Assert.Equal("Try --95080 (1kB) or --95160 (2kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95P08", blank));
+            Assert.Equal("Try --95080 (1kB) or --95160 (2kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95040", blank));
+            Assert.Equal("Try --95P08 (1kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95080", blank));
+            Assert.Equal("Try --95P08 (1kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95160", blank));
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", BuildImageWithValidChecksums()));
+        }
+
+        [Fact]
+        public void ImmoPartAdvice_names_95160_when_only_page_31_matches_bit_6_clear()
+        {
+            const int page31 = 31;
+            ushort cleared = (ushort)(Me7Eeprom95040Checksum.GetPageDescriptor(page31) & ~0x0040);
+            var image = new byte[Me7Eeprom95P08Immo.EepromSize];
+            BuildImageWithValidChecksums().CopyTo(image, 0);
+            WriteStoredChecksum(image, page31, cleared);
+
+            Assert.Equal("Try --95160 (2kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95080", image));
+            Assert.Equal("Try --95160 (2kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95P08", image));
+            Assert.Equal("Try --95160 (2kB).", Me7Eeprom95040Checksum.ImmoPartAdvice("95040", image));
+
+            image[page31 * 16 + 14] ^= 0xFF;
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", image));
+
+            var wide = new byte[Me7Eeprom95P08Immo.LargeEepromSize];
+            BuildImageWithValidChecksums().CopyTo(wide, 0);
+            WriteStoredChecksum(wide, page31, cleared);
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95160", wide));
+            Assert.Null(Me7Eeprom95040Checksum.ImmoPartAdvice("95080", wide));
         }
 
         [Fact]
@@ -345,6 +381,47 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Bad, tableResult.PageChecksumKinds[page31]);
         }
 
+        [Fact]
+        public void ProbeWindowMatches_accepts_blank_pages_and_a_95160_page_31()
+        {
+            byte[] image = BuildImageWithValidChecksums();
+            Assert.True(Me7Eeprom95040Checksum.ProbeWindowMatches(image));
+
+            BlankMapPages(image);
+            WriteClearedPage31(image);
+            Assert.False(Me7Eeprom95040Checksum.Validate(image).AllChecksumPagesValid);
+            Assert.True(Me7Eeprom95040Checksum.ProbeWindowMatches(image));
+
+            image[16 + 14] ^= 0xFF;
+            Assert.False(Me7Eeprom95040Checksum.ProbeWindowMatches(image));
+
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            Array.Fill(blank, (byte)0xFF);
+            Assert.False(Me7Eeprom95040Checksum.ProbeWindowMatches(blank));
+        }
+
+        [Fact]
+        public void ReadSuspectWarning_names_a_95160_page_31_and_a_damaged_image()
+        {
+            byte[] image = BuildImageWithValidChecksums();
+            Assert.Null(Me7Eeprom95040Checksum.ReadSuspectWarning("95040", image));
+
+            BlankMapPages(image);
+            WriteClearedPage31(image);
+            Assert.Contains("95160", Me7Eeprom95040Checksum.ReadSuspectWarning("95040", image));
+
+            var wide = new byte[Me7Eeprom95P08Immo.LargeEepromSize];
+            BuildImageWithValidChecksums().CopyTo(wide, 0);
+            wide[16 + 14] ^= 0xFF;
+            Assert.Contains("The image is bad.", Me7Eeprom95040Checksum.ReadSuspectWarning("95160", wide));
+
+            var blank = new byte[Me7Eeprom95040Checksum.EepromSize];
+            Array.Fill(blank, (byte)0xFF);
+            string unknown = Me7Eeprom95040Checksum.ReadSuspectWarning("95040", blank);
+            Assert.Contains("The part may be wrong, or the image is bad.", unknown);
+            Assert.Contains("95160", unknown);
+        }
+
         private static byte[] BlankLongImage()
         {
             var image = new byte[2048];
@@ -394,6 +471,24 @@ namespace NefMotoOpenSource.Tests
                 descriptor);
             data[pageOffset + 14] = (byte)(cs & 0xFF);
             data[pageOffset + 15] = (byte)(cs >> 8);
+        }
+
+        private static void BlankMapPages(byte[] image)
+        {
+            foreach (int page in new[] { 5, 6, 21, 22, 23, 24, 25, 26, 27 })
+            {
+                int pageOffset = page * Me7Eeprom95040Checksum.PageSize;
+                for (int i = 0; i < Me7Eeprom95040Checksum.PageSize; i++)
+                {
+                    image[pageOffset + i] = 0xFF;
+                }
+            }
+        }
+
+        private static void WriteClearedPage31(byte[] image)
+        {
+            ushort cleared = (ushort)(Me7Eeprom95040Checksum.GetPageDescriptor(31) & ~0x0040);
+            WriteStoredChecksum(image, 31, cleared);
         }
 
         private static ushort[] ShippedTable()

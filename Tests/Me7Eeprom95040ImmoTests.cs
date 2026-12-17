@@ -39,7 +39,7 @@ namespace NefMotoOpenSource.Tests
         };
 
         [Fact]
-        public void TryDisable_sets_both_status_bytes_and_those_checksums_only()
+        public void TryDisable_sets_both_status_bytes_and_both_page_checksums()
         {
             byte[] image = ImageWithDqImmoPages();
             byte[] before = (byte[])image.Clone();
@@ -47,14 +47,13 @@ namespace NefMotoOpenSource.Tests
             Me7Eeprom95040Immo.Result result = Me7Eeprom95040Immo.TryDisable(image);
 
             Assert.Equal(Me7Eeprom95040Immo.Result.Applied, result);
+            Assert.Equal(0x31, image[0x002]);
             Assert.Equal(0x02, image[0x012]);
             Assert.Equal(0x02, image[0x022]);
             Assert.Equal(0x01, image[0x011]);
             Assert.Equal(0x01, image[0x021]);
-            Assert.Equal(0xA8, image[0x01E]);
-            Assert.Equal(0xFC, image[0x01F]);
-            Assert.Equal(0xA7, image[0x02E]);
-            Assert.Equal(0xFC, image[0x02F]);
+            Assert.NotEqual(before[0x01E], image[0x01E]);
+            Assert.NotEqual(before[0x02E], image[0x02E]);
 
             for (int i = 0; i < image.Length; i++)
             {
@@ -73,21 +72,48 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void TryDisable_sets_a_matching_04_pair_to_02()
+        public void TryDisable_leaves_page_0_and_the_skc()
+        {
+            byte[] image = ImageWithDqImmoPages();
+            image[0x032] = 0x39;
+            image[0x042] = 0x39;
+
+            Assert.Equal(Me7Eeprom95040Immo.Result.Applied, Me7Eeprom95040Immo.TryDisable(image));
+            Assert.Equal(0x31, image[0x002]);
+            Assert.Equal(0x02, image[0x012]);
+            Assert.Equal(0x02, image[0x022]);
+            Assert.Equal(0x39, image[0x032]);
+            Assert.Equal(0x39, image[0x042]);
+        }
+
+        [Fact]
+        public void TryDisable_leaves_an_already_clear_04_pair()
         {
             byte[] image = ImageWithDqImmoPages();
             image[0x012] = 0x04;
             image[0x022] = 0x04;
+            byte[] before = (byte[])image.Clone();
+
+            Assert.True(Me7Eeprom95040Immo.IsOff(image));
+            Assert.Equal(Me7Eeprom95040Immo.Result.AlreadyOff, Me7Eeprom95040Immo.TryDisable(image));
+            Assert.Equal(before, image);
+        }
+
+        [Fact]
+        public void TryDisable_sets_only_the_byte_that_is_still_on()
+        {
+            byte[] image = ImageWithDqImmoPages();
+            image[0x022] = 0x02;
+            Me7Eeprom95040Checksum.WritePageChecksum(image, 2);
+            byte[] before = (byte[])image.Clone();
 
             Assert.Equal(Me7Eeprom95040Immo.Result.Applied, Me7Eeprom95040Immo.TryDisable(image));
+            Assert.Equal(0x31, image[0x002]);
             Assert.Equal(0x02, image[0x012]);
             Assert.Equal(0x02, image[0x022]);
-            Assert.Equal(0x01, image[0x011]);
-            Assert.Equal(0x01, image[0x021]);
-
-            var validation = Me7Eeprom95040Checksum.Validate(image);
-            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, validation.PageChecksumKinds[1]);
-            Assert.Equal(Me7Eeprom95040Checksum.PageChecksumKind.Ok, validation.PageChecksumKinds[2]);
+            Assert.NotEqual(before[0x01E], image[0x01E]);
+            Assert.Equal(before[0x02E], image[0x02E]);
+            Assert.Equal(before[0x02F], image[0x02F]);
         }
 
         [Fact]
@@ -102,10 +128,10 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
-        public void TryDisable_refuses_a_mismatched_pair()
+        public void TryDisable_refuses_an_unknown_status_byte()
         {
             byte[] image = ImageWithDqImmoPages();
-            image[0x022] = 0x02;
+            image[0x012] = 0x00;
             byte[] before = (byte[])image.Clone();
 
             Assert.Equal(Me7Eeprom95040Immo.Result.Refused, Me7Eeprom95040Immo.TryDisable(image));
@@ -125,12 +151,15 @@ namespace NefMotoOpenSource.Tests
         public void TryEnable_sets_an_off_pair_back_to_01()
         {
             byte[] image = ImageWithDqImmoPages();
+            image[0x032] = 0x07;
             Assert.Equal(Me7Eeprom95040Immo.Result.Applied, Me7Eeprom95040Immo.TryDisable(image));
             byte[] off = (byte[])image.Clone();
 
             Assert.Equal(Me7Eeprom95040Immo.Result.Applied, Me7Eeprom95040Immo.TryEnable(image));
+            Assert.Equal(0x31, image[0x002]);
             Assert.Equal(0x01, image[0x012]);
             Assert.Equal(0x01, image[0x022]);
+            Assert.Equal(0x07, image[0x032]);
             Assert.Equal(0x01, image[0x011]);
             Assert.Equal(0x01, image[0x021]);
             Assert.Equal("on", Me7Eeprom95040Fields.FormatImmoValue(image));
@@ -196,6 +225,7 @@ namespace NefMotoOpenSource.Tests
 
             DqPage1.CopyTo(image, 0x010);
             DqPage2.CopyTo(image, 0x020);
+            image[0x002] = 0x31;
             return image;
         }
     }

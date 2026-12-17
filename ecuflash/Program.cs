@@ -131,6 +131,11 @@ namespace Ecuflash
                 return RunBootmodeReset(request);
             }
 
+            if (request.OnChip)
+            {
+                return RunOnChip(request);
+            }
+
             byte[]? image = null;
             if (request.InputPath != null)
             {
@@ -186,6 +191,71 @@ namespace Ecuflash
             }
 
             return RunBootmodeInfo(request, device);
+        }
+
+        static int RunOnChip(Request request)
+        {
+            string low = request.OutputPath!;
+            string high = request.InputPath!;
+            if (File.Exists(low))
+            {
+                Error("File already exists: " + Path.GetFullPath(low) + ". Pass a different output file name.");
+                return 1;
+            }
+
+            if (File.Exists(high))
+            {
+                Error("File already exists: " + Path.GetFullPath(high) + ". Pass a different output file name.");
+                return 1;
+            }
+
+            return RunOnDevice(request, device => WithBoot(request, device, boot => FinishOnChip(boot, low, high)));
+        }
+
+        static int FinishOnChip(BootstrapInterface boot, string lowPath, string highPath)
+        {
+            if (!boot.TryReadF27xIdentification(out F27xIdentification.Chip chip))
+            {
+                Error("On-chip identification was not read.");
+                return 1;
+            }
+
+            Progress(chip.Summary());
+            if (!chip.Known)
+            {
+                Error(chip.Reason + ".");
+                return 1;
+            }
+
+            if (chip.IncludesXflash)
+            {
+                if (!boot.TryEnableXflash(chip.Xpercon))
+                {
+                    Error("XFLASH was not enabled. The read stopped before 0x090000.");
+                    return 1;
+                }
+            }
+            else if (!boot.OnChipRomIsEnabled())
+            {
+                Error("On-chip flash is not mapped.");
+                return 1;
+            }
+
+            if (!boot.ReadCpuMemory(BootstrapInterface.OnChipLowAddress, BootstrapInterface.OnChipLowSize, out byte[] low)
+                || (low == null)
+                || !boot.ReadCpuMemory(BootstrapInterface.OnChipHighAddress, chip.HighSize, out byte[] high)
+                || (high == null))
+            {
+                Error("On-chip read failed.");
+                return 1;
+            }
+
+            if (!SaveImmoBytes(lowPath, low) || !SaveImmoBytes(highPath, high))
+            {
+                return 1;
+            }
+
+            return 0;
         }
 
         static int RunBootmodeReset(Request request)
@@ -673,8 +743,11 @@ namespace Ecuflash
 
         static int FinishEepromEdit(Request request, BootstrapInterface boot)
         {
-            BootstrapInterface.BootmodeEepromSettings settings = EepromSettings(request);
-            Log(1, "Preset: " + EepromPreset(request) + ".");
+            if (!ResolveEepromSettings(request, boot, " Chip was not written.", out BootstrapInterface.BootmodeEepromSettings settings, out string part))
+            {
+                return 1;
+            }
+
             var read = new BootmodeReadEepromOperation(boot, settings);
             bool readOk = WaitForOperation(read, "Reading EEPROM.", () => CloseBoot(boot));
             if (!readOk || (read.ReadMemory == null) || (read.ReadMemory.RawData == null))
@@ -690,8 +763,18 @@ namespace Ecuflash
                 return 1;
             }
 
+            if (!request.LockoutClear)
+            {
+                string advice = Me7Eeprom95040Checksum.ImmoPartAdvice(part, original);
+                if (advice != null)
+                {
+                    Error(advice + " Chip was not written.");
+                    return 1;
+                }
+            }
+
             byte[] image = (byte[])original.Clone();
-            EepromEditResult result = ApplyEepromEdit(request, image);
+            EepromEditResult result = ApplyEepromEdit(request, image, part);
             if (result != EepromEditResult.Applied)
             {
                 bool already = result == EepromEditResult.AlreadyDone;
@@ -704,7 +787,7 @@ namespace Ecuflash
                 return already ? 0 : 1;
             }
 
-            string backupPath = request.OutputPath ?? DefaultEepromEditBackupName(request);
+            string backupPath = request.OutputPath ?? DefaultEepromEditBackupName(request, part);
             if (!SaveImmoBytes(backupPath, original))
             {
                 Error("Chip was not written.");
@@ -725,7 +808,7 @@ namespace Ecuflash
             return 0;
         }
 
-        static EepromEditResult ApplyEepromEdit(Request request, byte[] image)
+        static EepromEditResult ApplyEepromEdit(Request request, byte[] image, string part)
         {
             if (request.LockoutClear)
             {
@@ -740,7 +823,7 @@ namespace Ecuflash
                     : EepromEditResult.Refused;
             }
 
-            Me7Eeprom95040Immo.Result immo = WideImmo(request)
+            Me7Eeprom95040Immo.Result immo = part != "95040"
                 ? Me7Eeprom95P08Immo.TryDisable(image)
                 : Me7Eeprom95040Immo.TryDisable(image);
             if (immo == Me7Eeprom95040Immo.Result.Applied)
@@ -764,7 +847,7 @@ namespace Ecuflash
 
             return already
                 ? "Immo is already off. Chip was not written."
-                : "Immo bytes do not match. Chip was not written.";
+                : "Immo status byte is not 0x01. Chip was not written.";
         }
 
         static bool SaveImmoBytes(string path, byte[] data)
@@ -789,10 +872,10 @@ namespace Ecuflash
             return true;
         }
 
-        static string DefaultEepromEditBackupName(Request request)
+        static string DefaultEepromEditBackupName(Request request, string part)
         {
             string kind = request.LockoutClear ? "lockout" : "immo";
-            return "eeprom-" + ImmoPart(request).ToLowerInvariant() + "-before-" + kind + ".bin";
+            return "eeprom-" + part.ToLowerInvariant() + "-before-" + kind + ".bin";
         }
 
         enum EepromEditResult
@@ -814,17 +897,20 @@ namespace Ecuflash
                 }
 
                 image = File.ReadAllBytes(request.InputPath!);
-                BootstrapInterface.BootmodeEepromSettings settings = EepromSettings(request);
-                if ((uint)image.Length != settings.Size)
+                if (request.EepromPart != null)
                 {
-                    Error("EEPROM file is " + image.Length + " bytes. Preset is " + settings.Size + " bytes. Chip was not written.");
-                    return 2;
-                }
+                    BootstrapInterface.BootmodeEepromSettings settings = EepromSettings(request);
+                    if ((uint)image.Length != settings.Size)
+                    {
+                        Error("EEPROM file is " + image.Length + " bytes. Preset is " + settings.Size + " bytes. Chip was not written.");
+                        return 2;
+                    }
 
-                if (!ConfirmEepromWrite(request))
-                {
-                    Error("Cancelled. Nothing was sent.");
-                    return 1;
+                    if (!ConfirmEepromWrite(request, EepromPreset(request)))
+                    {
+                        Error("Cancelled. Nothing was sent.");
+                        return 1;
+                    }
                 }
             }
 
@@ -833,8 +919,27 @@ namespace Ecuflash
 
         static int FinishEeprom(Request request, BootstrapInterface boot, byte[]? image)
         {
-            BootstrapInterface.BootmodeEepromSettings settings = EepromSettings(request);
-            Log(1, "Preset: " + EepromPreset(request) + ".");
+            string failureTail = request.EepromWrite ? " Chip was not written." : " File was not saved.";
+            if (!ResolveEepromSettings(request, boot, failureTail, out BootstrapInterface.BootmodeEepromSettings settings, out string part))
+            {
+                return 1;
+            }
+
+            if (request.EepromWrite && (request.EepromPart == null))
+            {
+                if ((uint)image!.Length != settings.Size)
+                {
+                    Error("EEPROM file is " + image.Length + " bytes. Detected part is " + part + ", " + settings.Size + " bytes. Chip was not written.");
+                    return 1;
+                }
+
+                if (!ConfirmEepromWrite(request, DetectedEepromText(part, settings)))
+                {
+                    Error("Cancelled. Chip was not written.");
+                    return 1;
+                }
+            }
+
             if (request.EepromRead)
             {
                 var read = new BootmodeReadEepromOperation(boot, settings);
@@ -850,6 +955,20 @@ namespace Ecuflash
                 {
                     Error("EEPROM read is " + data.Length + " bytes. Preset is " + settings.Size + " bytes. File was not saved.");
                     return 1;
+                }
+
+                string suspect = Me7Eeprom95040Checksum.ReadSuspectWarning(part, data);
+                if (suspect != null)
+                {
+                    Progress(suspect);
+                }
+                else
+                {
+                    Me7Eeprom95040Checksum.ValidationResult checksum = Me7Eeprom95040Checksum.Validate(data);
+                    if (checksum.AllChecksumPagesValid)
+                    {
+                        Progress(checksum.FormatStatusMessage(chip: part));
+                    }
                 }
 
                 return SaveImmoBytes(request.OutputPath!, data) ? 0 : 1;
@@ -868,9 +987,9 @@ namespace Ecuflash
             return 0;
         }
 
-        static bool ConfirmEepromWrite(Request request)
+        static bool ConfirmEepromWrite(Request request, string preset)
         {
-            Prompt("This writes the physical EEPROM (" + EepromPreset(request) + ").");
+            Prompt("This writes the physical EEPROM (" + preset + ").");
             Prompt("Immobilizer, VIN, and adaptations can change. The ECU must already be in boot mode.");
             if (request.Force)
             {
@@ -908,6 +1027,217 @@ namespace Ecuflash
                 BootmodeEepromCatalog.FindChipSelect("ME7.1.1 P6.3"),
                 BootstrapInterface.BootmodeEepromPeriph.SSC,
                 BootmodeEepromCatalog.FindPart(false, ImmoPart(request)));
+        }
+
+        static bool ResolveEepromSettings(
+            Request request,
+            BootstrapInterface boot,
+            string failureTail,
+            out BootstrapInterface.BootmodeEepromSettings settings,
+            out string part)
+        {
+            if (request.EepromPart != null)
+            {
+                settings = EepromSettings(request);
+                part = ImmoPart(request);
+                Log(1, "Preset: " + EepromPreset(request) + ".");
+                return true;
+            }
+
+            if (!TryDetectEeprom(boot, out BootstrapInterface.BootmodeEepromSettings? detected, out string? detectedPart, out string? detectError)
+                || (detected == null)
+                || (detectedPart == null))
+            {
+                Error(detectError == BootmodeCpuId.RebootMessage ? failureTail.Trim() : detectError + failureTail);
+                settings = BootstrapInterface.BootmodeEepromSettings.ForMe75();
+                part = "";
+                return false;
+            }
+
+            settings = detected;
+            part = detectedPart;
+            Progress(DetectedEepromText(part, settings));
+            return true;
+        }
+
+        static string DetectedEepromText(string part, BootstrapInterface.BootmodeEepromSettings settings)
+        {
+            return part + " on P" + settings.PortNumber + "." + settings.PinNumber + ", " + settings.Size + " bytes";
+        }
+
+        static bool TryDetectEeprom(
+            BootstrapInterface boot,
+            out BootstrapInterface.BootmodeEepromSettings? settings,
+            out string? part,
+            out string? error)
+        {
+            settings = null;
+            part = null;
+            error = null;
+            boot.TryReadF27xIdentification(out F27xIdentification.Chip chip);
+            bool known = (chip != null) && chip.Known;
+            bool c167cs = (chip != null) && chip.IsC167Cs;
+            if (!BootmodeEepromDetect.TryChipSelect(known, boot.LastKnownDeviceID, c167cs, out byte port, out byte pin))
+            {
+                error = (boot.DeviceID == 0xAA) && (boot.LastKnownDeviceID == 0)
+                    ? BootmodeCpuId.RebootMessage
+                    : "Chip select was not detected. " + EepromPartFlagText;
+                return false;
+            }
+
+            const ushort window = Me7Eeprom95040Checksum.EepromSize;
+            if (!ReadFirstWindow(boot, ref port, ref pin, window, out BootstrapInterface.BootmodeEepromSettings type1, out byte[] type1Head, out error))
+            {
+                return false;
+            }
+
+            bool type1Valid = Me7Eeprom95040Checksum.ProbeWindowMatches(type1Head);
+            byte[]? type1At512 = null;
+            byte[]? type0Head = null;
+            byte[]? type0At1024 = null;
+            byte[]? type0At2048 = null;
+            bool type0Valid = false;
+            if (type1Valid)
+            {
+                if (!boot.ReadEepromWindow(type1, window, window, out type1At512, out _))
+                {
+                    error = EepromNotRead();
+                    return false;
+                }
+            }
+            else
+            {
+                BootstrapInterface.BootmodeEepromSettings type0 = ProbeSettings(port, pin, BootstrapInterface.BootmodeEepromType.Type95080To95320);
+                if (!ReadType0Windows(boot, type0, window, out type0Head, out type0At1024, out type0At2048, out type0Valid, out error))
+                {
+                    return false;
+                }
+            }
+
+            BootmodeEepromDetect.Kind kind = BootmodeEepromDetect.Choose(
+                type1Valid,
+                type1Head,
+                type1At512,
+                type0Valid,
+                type0Head,
+                type0At1024,
+                type0At2048,
+                out part);
+            if ((kind == BootmodeEepromDetect.Kind.Part) && (part != null))
+            {
+                settings = BootmodeEepromDetect.Settings(part, port, pin);
+                return true;
+            }
+
+            if (kind == BootmodeEepromDetect.Kind.LargerThan95160)
+            {
+                error = "EEPROM is larger than 95160.";
+                return false;
+            }
+
+            string advice = Me7Eeprom95040Checksum.P63SizeAdvice(type1, Me7Eeprom95040Checksum.Validate(type1Head));
+            error = (advice == null ? "" : advice + " ") + EepromPartFlagText;
+            return false;
+        }
+
+        static bool ReadFirstWindow(
+            BootstrapInterface boot,
+            ref byte port,
+            ref byte pin,
+            ushort window,
+            out BootstrapInterface.BootmodeEepromSettings type1,
+            out byte[] head,
+            out string? error)
+        {
+            head = Array.Empty<byte>();
+            error = null;
+            byte firstPort = port;
+            byte firstPin = pin;
+            type1 = ProbeSettings(port, pin, BootstrapInterface.BootmodeEepromType.Type95040);
+            for (int attempt = 0; ; attempt++)
+            {
+                if (boot.ReadEepromWindow(type1, 0, window, out head, out ushort state))
+                {
+                    return true;
+                }
+
+                if ((state != 0x00FF) || (attempt != 0))
+                {
+                    error = (state == 0x00FF)
+                        ? "Chip select P" + firstPort + "." + firstPin + " and P" + port + "." + pin + " did not answer. " + EepromPartFlagText
+                        : EepromNotRead();
+                    return false;
+                }
+
+                BootmodeEepromDetect.OtherPin(port, pin, out port, out pin);
+                type1 = ProbeSettings(port, pin, BootstrapInterface.BootmodeEepromType.Type95040);
+            }
+        }
+
+        static bool ReadType0Windows(
+            BootstrapInterface boot,
+            BootstrapInterface.BootmodeEepromSettings type0,
+            ushort window,
+            out byte[]? head,
+            out byte[]? at1024,
+            out byte[]? at2048,
+            out bool valid,
+            out string? error)
+        {
+            head = null;
+            at1024 = null;
+            at2048 = null;
+            valid = false;
+            error = null;
+            if (!boot.ReadEepromWindow(type0, 0, window, out head, out _))
+            {
+                error = EepromNotRead();
+                return false;
+            }
+
+            valid = Me7Eeprom95040Checksum.ProbeWindowMatches(head);
+            if (!valid)
+            {
+                return true;
+            }
+
+            if (!boot.ReadEepromWindow(type0, 1024, window, out at1024, out _))
+            {
+                error = EepromNotRead();
+                return false;
+            }
+
+            if (BootmodeEepromDetect.SameWindow(head, at1024))
+            {
+                return true;
+            }
+
+            if (!boot.ReadEepromWindow(type0, 2048, window, out at2048, out _))
+            {
+                error = EepromNotRead();
+                return false;
+            }
+
+            return true;
+        }
+
+        static BootstrapInterface.BootmodeEepromSettings ProbeSettings(byte port, byte pin, BootstrapInterface.BootmodeEepromType type)
+        {
+            return new BootstrapInterface.BootmodeEepromSettings
+            {
+                Periph = BootstrapInterface.BootmodeEepromPeriph.SSC,
+                EepromType = type,
+                PortNumber = port,
+                PinNumber = pin,
+                Size = Me7Eeprom95040Checksum.EepromSize
+            };
+        }
+
+        const string EepromPartFlagText = "Pass --95040, --95P08, --95080, or --95160.";
+
+        static string EepromNotRead()
+        {
+            return "EEPROM was not read. " + EepromPartFlagText;
         }
 
         static bool TryEepromPart(string arg, out string? part)
@@ -2355,9 +2685,19 @@ namespace Ecuflash
 
                 request.HeldEeprom = true;
             }
+            else if (mode.Equals("onchip", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Kwp || !request.Read)
+                {
+                    error = "Pass bootmode read onchip LOW HIGH.";
+                    return false;
+                }
+
+                request.OnChip = true;
+            }
             else if (!mode.Equals("full", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Mode must be full, diff, cal, or eeprom.";
+                error = "Mode must be full, diff, cal, eeprom, or onchip.";
                 return false;
             }
 
@@ -2373,6 +2713,21 @@ namespace Ecuflash
             IReadOnlyList<string> files = Trailing(positionals, 3);
             if (request.Read)
             {
+                if (request.OnChip)
+                {
+                    if (files.Count != 2)
+                    {
+                        error = files.Count < 2
+                            ? "An on-chip read needs LOW and HIGH."
+                            : "An on-chip read takes LOW and HIGH.";
+                        return false;
+                    }
+
+                    request.OutputPath = files[0];
+                    request.InputPath = files[1];
+                    return Accept(request, out error);
+                }
+
                 if (request.Diff)
                 {
                     if (files.Count != 2)
@@ -2736,6 +3091,7 @@ namespace Ecuflash
             writer.WriteLine("       ecuflash kwp read full [--layout NAME] FILE");
             writer.WriteLine("       ecuflash kwp read <cal|eeprom> FILE");
             writer.WriteLine("       ecuflash bootmode read full FILE");
+            writer.WriteLine("       ecuflash bootmode read onchip LOW HIGH");
             writer.WriteLine("       ecuflash <kwp|bootmode> read diff BASE OUT");
             writer.WriteLine("       ecuflash <kwp|bootmode> write <full|diff> FILE");
             writer.WriteLine("       ecuflash kwp write cal FILE");
@@ -2760,7 +3116,7 @@ namespace Ecuflash
             Command(writer, "bootmode immo off", "Read the EEPROM, set immo off, save a backup, and write it back.");
             Command(writer, "bootmode lockout clear", "Read the EEPROM, clear lockout, save a backup, and write it back.");
             Command(writer, "bootmode eeprom read", "Read the physical EEPROM to FILE. Does not write the chip.");
-            Command(writer, "bootmode eeprom write", "Write FILE to the physical EEPROM. Asks before connecting.");
+            Command(writer, "bootmode eeprom write", "Write FILE to the physical EEPROM. Asks before writing.");
             Command(writer, "bootmode verify", "Checksum each sector of FILE. Does not read or write the chip.");
             Command(writer, "bootmode reset", "Software reset, then close the port. The boot pin chooses what starts.");
             Command(writer, "kwp read full", "Read the layout to FILE. A held session uses kwp read cal.");
@@ -2771,6 +3127,7 @@ namespace Ecuflash
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
             Command(writer, "kwp write diff", "Write sectors that differ from FILE.");
             Command(writer, "bootmode read full", "Read the chip to FILE.");
+            Command(writer, "bootmode read onchip", "Read on-chip flash to LOW and HIGH. The length follows IDMEM.");
             Command(writer, "bootmode read diff", "Read sectors that differ from BASE into OUT.");
             Command(writer, "bootmode write full", "Write FILE.");
             Command(writer, "bootmode write diff", "Write sectors that differ from FILE.");
@@ -2785,7 +3142,7 @@ namespace Ecuflash
             Option(writer, "--baud RATE", "KWP session baud, or the boot-mode baud");
             Option(writer, "--slow", "KWP slow init; fast init is the default");
             Option(writer, "--no-verify", "match clearing Verify Read or Verify Write");
-            Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part; default 95040 on P4.7, others on P6.3");
+            Option(writer, "--95040, --95P08, --95080, --95160", "EEPROM part. No flag reads the chip and chooses. A flag forces that part: 95040 on P4.7, others on P6.3");
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
             writer.WriteLine();
             writer.WriteLine("Output: product lines go to stdout indented two spaces, or to FILE unindented.");
@@ -2999,6 +3356,7 @@ namespace Ecuflash
             public bool EepromWrite;
             public string? EepromPart;
             public bool Reset;
+            public bool OnChip;
             public int Verbosity;
             public bool Debug;
         }

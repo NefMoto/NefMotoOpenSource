@@ -1,11 +1,11 @@
 ; XSSC EEPROM driver uploaded at 0xF600. Chip select is patched at 0xF600-0xF60C.
-; Source for Communication/Resources/ST10XDriver.bin.
+; Source for Communication/Resources/XsscEepromDriver.bin.
 ; Assemble with scripts/assemble-eeprom-driver.py. make does not assemble this.
 ; The checked-in .bin is the image the host uploads.
 ; Started from C167BootTool ST10XDriver.a66. The write path clears block protect once.
 
 ; My driver to work with SPI EEPROM in ECUs
-; 512-byte EEPROM sampling line - P4.7
+; 512-byte EEPROM sampling line - P6.3
 ; The driver is written rather carelessly, it is
 ; a rewritten version of the driver from the MiniMon kit, in which
 ; I added a group write function to EEPROM from RAM, using

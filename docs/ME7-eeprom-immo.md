@@ -1,36 +1,22 @@
 # ME7 EEPROM immobilizer
 
-Developer notes for ME7.1, ME7.5, and ME7.1.1. The button is in [Bootmode](user-guide/bootmode.md). Page sums are in [ME7 EEPROM page checksum](ME7-eeprom-checksum.md). Most ME7.1 images use the ME7.5 compare. Some copy the two words and never compare them with `0x02`.
+Developer notes for the status pair on ME7.1 and ME7.5. The button is in [Bootmode](user-guide/bootmode.md). Page sums are in [ME7 EEPROM page checksum](ME7-eeprom-checksum.md).
 
-The ECU compares the selected status byte with `0x02`. Immo Off writes `0x012`. That is the compared byte only when the flag selects the later copy.
+`4B0906018DQ` and `06A906032NL` load one status word. When flag bits `0x98` are clear, the first status page loads chip `0x012`. When those bits are also clear on the next page, that word is overwritten from chip `0x022`. Both flags clear leaves `0x022`. The checksum calls pass page index 1 with the page that holds `0x012`, and page index 2 with the page that holds `0x022`. Chip `0x002` is page 0 and is not loaded.
 
-## Copies
+The loaded word is compared with `0x02` and with `0x04`.
 
-Pages are 16 bytes. Byte 2 of a page is the field. Each field is an earlier byte and a later byte.
-
-- `0x002` and `0x012` are the status pair.
-- `0x022` and `0x032` are the login pair.
-
-Page flag bits `0x98` choose the copy.
-
-- **ME7.1.1.** Clear flags use the earlier byte (`0x002` or `0x022`). Set flags use the later byte (`0x012` or `0x032`).
-- **ME7.5, and most ME7.1.** The earlier byte is stored first. The later byte overwrites it when that page's flags are also clear, so both flags clear leaves `0x012` and `0x022`. Some ME7.1 images copy `0x002` and `0x012` into two different words and do not compare either word with `0x02`.
-
-## Status byte
-
-The id `0x22` reply carries the selected status byte. The caller zero-extends it and compares the word with `0x0004` and with `0x0002`. The next byte has to stay `0x00`.
-
-- `0x01`, the usual stored value, sets the immobilizer bit.
+- `0x01` sets the immobilizer bit.
 - `0x02` and `0x04` leave that bit clear.
-
-Login tests the same stored word for `2`, `4`, `5`, and `6` after the EEPROM byte has been read. `5` and `6` are states login writes. The EEPROM value that takes the clear path when the byte is loaded is `0x02` or `0x04`.
-
-## Login word
-
-The selected login byte (`0x022` or `0x032`) is compared with the bytes received from the cluster. It is not compared with the constant `0x02`. That match is authentication.
 
 ## What Immo Off writes
 
-Immo Off sets `0x012` and `0x022` to `0x02` when those two bytes match, then rewrites the two page checksums. Immo On sets that pair back to `0x01` when both are `0x02`. `0x002` and `0x032` are left as they are. On a `95160` the readback differs in those two bytes and the two checksum bytes. The rest of the image stays.
+Immo Off sets `0x012` and `0x022` to `0x02` when each is `0x01`. `0x02` and `0x04` stay. Any other value at either byte refuses the edit. Immo On sets that pair back to `0x01` only when both are `0x02`. `0x002` stays. Page 1 and page 2 checksums are corrected when a status byte changes. Page 0 is left alone.
 
-On ME7.5, and on most ME7.1, both flags clear leaves `0x012`, which this edit changes. On ME7.1.1 with the status flag clear, the live byte is `0x002`, which this edit does not change. On the ME7.1 images that do not compare the status byte, this edit changes a copied word and does not clear an immobilizer bit.
+The legend reads the same pair. `01/01` shows `on`. `02/02` shows `off`.
+
+## 07K906032CM
+
+Calibration `4585` compares the bytes `0x0C` and `0x1C` past the EEPROM window at `0xAA4C` with `0x33`. Both equal sets bit `0x200` of `0xFD9A`.
+
+On a `95P08` or a `95160` whose bytes at `0x142` are `07K906032`, and whose `0x012` / `0x022` pair is not `0x01` / `0x02` / `0x04`, Immo Off writes `0x33` at `0x00C` and `0x01C`. The page 1 checksum is corrected when `0x01C` changes. `0x002` stays. Immo On does not restore those two bytes. A classic pair on the same part number still uses `0x012` and `0x022`.
