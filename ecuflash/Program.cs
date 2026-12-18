@@ -868,6 +868,21 @@ namespace Ecuflash
                     return 1;
                 }
 
+                if (kwp.StandardSessionCode == (byte)KWP2000ResponseCode.SubFunctionNotSupported_InvalidFormat)
+                {
+                    var part = SendIdent(kwp, terminated, KWP2000IdentificationOption.vehicleManufacturerSparePartNumber);
+                    if (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Connected)
+                    {
+                        return 1;
+                    }
+
+                    if (KwpInfoIdent.ReadCalibrationIdent(part.Answered, part.NegativeCode))
+                    {
+                        Error("M3/M5 OTP does not support DTC.");
+                        return 1;
+                    }
+                }
+
                 if (request.DtcClear)
                 {
                     var clear = new ClearDiagnosticInformationOperation(kwp, baudRates);

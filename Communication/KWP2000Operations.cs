@@ -3992,6 +3992,7 @@ namespace Communication
 
     // Called only after one 10 81 of 7F 10 12. One 1A 87 chooses whether the ident read starts.
     // An answer or 7F 1A 12 reads the scaling table. Silence does not open the session again.
+    // kwp dtc treats 7F 1A 12 as the M3/M5 OTP boot and stops. An answer continues the ME7 read.
     public static class KwpInfoIdent
     {
         public static bool UseMe7Read(bool answered, byte? negativeCode)
