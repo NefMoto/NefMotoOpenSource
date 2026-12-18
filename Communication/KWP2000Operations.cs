@@ -337,7 +337,7 @@ namespace Communication
         // Connect, from the address-table scan:
         // handoff: 0x01 is KWP1281, then the same address again is KWP2000 when engine speed is 0. 0x11 is KWP2000 on the first wake.
         // direct: 0x01 is already KWP2000. There is no 0x11 entry.
-        // held: the second wake at 0x01 is still KWP1281. No third wake at 0x11.
+        // held: a 9600 wake, or a second wake at 0x01 that is still KWP1281. No later wake at 0x11.
         // Session forks below follow the reply. The scan did not find a per-image session name.
         // RequestUpload is probed after a development session opened from the default session.
         // The programming kernel answers a later 0x86 with NoProgram.

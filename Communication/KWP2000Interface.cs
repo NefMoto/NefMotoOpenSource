@@ -489,7 +489,11 @@ namespace Communication
             {
                 if (IsHeldKWP1281Session)
                 {
-                    ConnectionStatus = ConnectionStatusType.Disconnected;
+                    // The greeting is still the open dialogue. Setting Disconnected
+                    // here drops the cable before block 0x06 is answered, and the
+                    // next 5-baud address gets no sync byte. The send thread reads
+                    // that reply, then changes the status.
+                    HeldKWP1281Read.RequestClose();
                     return;
                 }
 
@@ -1774,6 +1778,9 @@ namespace Communication
         private const uint KWP1281_ECU_BYTE_READ_TIMEOUT_MS = 1200;
         private const uint SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS = 100;//W4Max 50 ms + margin for USB serial (CH340)
         private const uint DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS = 100;
+        // The ack block length is 0x03, the same as the block end byte. A 100 ms echo
+        // read takes that length. The cable echo is a few milliseconds.
+        private const uint KWP1281_BLOCK_END_ECHO_MS = 8;
         private const uint SLOW_INIT_TX_DRAIN_TIMEOUT_MS = 500;
         private const int SleepOverheadMs = 16;//Windows timer tick ~15.6 ms; Sleep this much short of target, then spin
 
@@ -2785,16 +2792,18 @@ namespace Communication
             {
                 if(mConsumeTransmitEcho)
                 {
-                    //read the echo
+                    // The block end byte is 0x03 and is not complemented. Keep this read
+                    // shorter than the ECU's reply so the ack length is left in the buffer.
+                    uint echoTimeout = requireComp ? DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS : KWP1281_BLOCK_END_ECHO_MS;
                     byte[] tempEchoData = new byte[1];
                     uint numBytesRead = 0;
-                    success &= mCommunicationDevice.Read(tempEchoData, 1, ref numBytesRead, DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS) && (numBytesRead == 1);
+                    bool echoOk = mCommunicationDevice.Read(tempEchoData, 1, ref numBytesRead, echoTimeout) && (numBytesRead == 1) && (tempData[0] == tempEchoData[0]);
 
-                    if (success && (numBytesRead == 1) && (tempData[0] == tempEchoData[0]))
+                    if (echoOk)
                     {
                         result = true;
                     }
-                    else
+                    else if (requireComp)
                     {
                         NoteKwp1281ByteFailure("Failed to read byte echo");
                     }
@@ -3153,16 +3162,21 @@ namespace Communication
                         endBlock.mBlockCounter = (byte)(messageBlock.mBlockCounter + 1);
 
                         sendOK = KWP1281SendBlock(endBlock);
-                        if (!sendOK)
+                        if (sendOK)
                         {
-                            if (mKwp1281ByteFailure == null)
+                            KWP1281Block endReply;
+                            if (!KWP1281ReadBlock(out endReply))
                             {
-                                DisplayStatusMessage("Failed to send end block", StatusMessageType.DEV);
+                                DisplayStatusMessage("KWP1281 end reply was not read.", StatusMessageType.LOG);
                             }
-                            else
-                            {
-                                ShowKwp1281ByteFailure();
-                            }
+                        }
+                        else if (mKwp1281ByteFailure == null)
+                        {
+                            DisplayStatusMessage("Failed to send end block", StatusMessageType.DEV);
+                        }
+                        else
+                        {
+                            ShowKwp1281ByteFailure();
                         }
                     }
 
@@ -3174,10 +3188,7 @@ namespace Communication
                     }
 
                     //check for ASCII block
-                    if (messageBlock.mBlockTitle == (byte)KWP1281BlockTitle.ASCIIData)
-                    {
-                        mKwp1281IdentLines.Add(Kwp1281IdentBlockToAscii(messageBlock.mBlockData));
-                    }
+                    NoteHeldIdentBlock(messageBlock);
                 }
                 else if (mKwp1281ByteFailure == null)
                 {
@@ -3189,11 +3200,7 @@ namespace Communication
             if ((ident.Length > 0) && sendOK)
             {
                 Kwp1281ConnectInfo = ident;
-                DisplayStatusMessage("KWP1281 connect info: " + ident, StatusMessageType.USER);
-                if (KWP2000RamProgramIdent.ContainsRamProgramIdent(ident))
-                {
-                    DisplayStatusMessage(KWP2000RamProgramIdent.UserStatusMessage, StatusMessageType.USER);
-                }
+                LogHeldIdent();
             }
             else if (mKwp1281ByteFailure == null)
             {
@@ -3246,7 +3253,7 @@ namespace Communication
             }
         }
 
-        // Second wake at 0x01 stayed KWP1281. Full Read uses that session.
+        // A 9600 wake, or a second wake at 0x01 that stayed KWP1281. Full Read uses that session.
         public bool IsHeldKWP1281Session { get; private set; }
 
         internal void LeaveHeldKWP1281()
@@ -3258,6 +3265,12 @@ namespace Communication
         public void RequestHeldKWP1281Dtcs(bool clearAfterRead, Action<bool, string> finished)
         {
             HeldKWP1281Read.RequestDtcs(clearAfterRead, finished);
+        }
+
+        // Ack the held greeting and keep each ASCII ident block. The session stays open.
+        public void RequestHeldKWP1281Ident(Action<bool> finished)
+        {
+            HeldKWP1281Read.RequestIdent(finished);
         }
 
         // Copy the 24C02 from the 0xC000 window. Read only.
@@ -3278,8 +3291,45 @@ namespace Communication
         // Greeting block after a held wake. The calibration write matches this string.
         public string Kwp1281ConnectInfo { get; private set; }
 
-        // ASCII blocks from the short connect. The held greeting does not replace these.
+        // ASCII blocks from the connect greeting. The first is the part number.
         private readonly List<string> mKwp1281IdentLines = new List<string>();
+
+        // The held wake read this greeting and has not acked the later ident blocks yet.
+        internal void NoteHeldGreeting(KWP1281Block greeting)
+        {
+            mKwp1281IdentLines.Clear();
+            NoteHeldIdentBlock(greeting);
+        }
+
+        internal void NoteHeldIdentBlock(KWP1281Block block)
+        {
+            if ((block == null) || (block.mBlockTitle != (byte)KWP1281BlockTitle.ASCIIData))
+            {
+                return;
+            }
+
+            string ident = Kwp1281IdentBlockToAscii(block.mBlockData);
+            if (!string.IsNullOrWhiteSpace(ident))
+            {
+                mKwp1281IdentLines.Add(ident);
+            }
+        }
+
+        // Same USER line the short session printed after the ASCII blocks.
+        internal void LogHeldIdent()
+        {
+            string ident = string.Concat(mKwp1281IdentLines);
+            if (ident.Length == 0)
+            {
+                return;
+            }
+
+            DisplayStatusMessage("KWP1281 connect info: " + ident, StatusMessageType.USER);
+            if (KWP2000RamProgramIdent.ContainsRamProgramIdent(ident))
+            {
+                DisplayStatusMessage(KWP2000RamProgramIdent.UserStatusMessage, StatusMessageType.USER);
+            }
+        }
 
         // First block is the part number. Later blocks are one component string.
         internal static List<string> IdentLinesForPrint(IEnumerable<string> blocks, string greeting)
@@ -3397,7 +3447,7 @@ namespace Communication
                     + ", KWP2000 addr=0x" + DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS.ToString("X2") + ".", StatusMessageType.LOG);
                 if (mConnectAddress == DEFAULT_ECU_SLOWINIT_KWP1281_ADDRESS)
                 {
-                    DisplayStatusMessage("Slow init: user address 0x01. A KWP1281 wake is followed by the same address again. The address is not changed to 0x11.", StatusMessageType.LOG);
+                    DisplayStatusMessage("Slow init: user address 0x01. A 10400 KWP1281 wake is followed by the same address again. A 9600 KWP1281 wake is held. The address is not changed to 0x11.", StatusMessageType.LOG);
                 }
                 else if (mConnectAddress == DEFAULT_ECU_SLOWINIT_KWP2000_ADDRESS)
                 {
@@ -3419,8 +3469,11 @@ namespace Communication
 
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
-                    //did the slow init result in a KWP1281 session?
-                    if (SlowInitNeedsSecondWake(keyByte1, keyByte2))
+                    // A 9600 KWP1281 wake already has the ident dialogue open. Ending it
+                    // with 0x06 makes the second address silent. Hold this wake.
+                    // A 10400 wake still runs the short session and the second wake.
+                    if (SlowInitNeedsSecondWake(keyByte1, keyByte2)
+                        && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
                     {
                         DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
                         DisplayStatusMessage("Reading the KWP1281 greeting.", StatusMessageType.PROGRESS);
@@ -3451,10 +3504,10 @@ namespace Communication
                 {
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
-                    //did the second slow init result in another KWP1281 session?
+                    // A 9600 wake, or a second wake that stayed KWP1281.
                     if (SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2))
                     {
-                        // The second wake did not become KWP2000. DTC read, calibration, and the 24C02 read use this session.
+                        // DTC read, calibration, and the 24C02 read use this session.
                         // Do not end it, and do not try 0x11.
                         // Do not log or SetTimeouts before this read. W4 ended when the echo was in hand.
                         // CH340: the complement write is at 25 ms and the echo is back at 27-28 ms, same as FTDI,
@@ -3493,18 +3546,8 @@ namespace Communication
                         else
                         {
                             mKWP1281BlockCounter = greeting.mBlockCounter;
-                            string ident = "";
-                            if (greeting.mBlockTitle == (byte)KWP1281BlockTitle.ASCIIData)
-                            {
-                                ident = Kwp1281IdentBlockToAscii(greeting.mBlockData);
-                            }
-
-                            if (string.IsNullOrEmpty(ident))
-                            {
-                                ident = "KWP1281";
-                            }
-
-                            Kwp1281ConnectInfo = ident;
+                            NoteHeldGreeting(greeting);
+                            Kwp1281ConnectInfo = (mKwp1281IdentLines.Count > 0) ? mKwp1281IdentLines[0] : "KWP1281";
                             IsHeldKWP1281Session = true;
                             HeldKWP1281Read.NoteConnectGreeting();
                             ConnectionStatus = ConnectionStatusType.Connected;

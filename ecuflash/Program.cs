@@ -583,7 +583,9 @@ namespace Ecuflash
             kwp.SelectedDeviceInfo = device;
             if (request.Slow)
             {
-                kwp.NumConnectionAttempts = 1;
+                // A dialogue left open ignores the first 5-baud address.
+                // Three attempts is the GUI connect retry.
+                kwp.NumConnectionAttempts = KWP2000SettingsDefaults.NumConnectionAttempts;
             }
 
             byte connectAddress = request.Slow
@@ -710,6 +712,11 @@ namespace Ecuflash
             {
                 if (kwp.IsHeldKWP1281Session)
                 {
+                    if (!FinishHeldIdent(kwp))
+                    {
+                        return 1;
+                    }
+
                     return FinishTitledLines("KWP1281 Identification", kwp.HeldConnectLines(), request.OutputPath, "ECU info entries");
                 }
 
@@ -938,6 +945,37 @@ namespace Ecuflash
             }
 
             return FinishDtcRead(dtcs, dtcs.Count, request.OutputPath);
+        }
+
+        static bool FinishHeldIdent(KWP2000Interface kwp)
+        {
+            using var done = new ManualResetEvent(false);
+            bool ok = false;
+            kwp.RequestHeldKWP1281Ident(success =>
+            {
+                ok = success;
+                try
+                {
+                    done.Set();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            });
+
+            if (!done.WaitOne(TimeSpan.FromMinutes(OperationWaitMinutes)))
+            {
+                Error("The operation did not finish within " + OperationWaitMinutes + " minutes.");
+                return false;
+            }
+
+            if (!ok)
+            {
+                Error("KWP1281 ident blocks were not read.");
+                return false;
+            }
+
+            return true;
         }
 
         static int FinishHeldDtcs(KWP2000Interface kwp, bool clear, string? outputPath)

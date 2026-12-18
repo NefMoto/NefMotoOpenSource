@@ -146,7 +146,7 @@ namespace ECUFlasher
             return KWP2000CommInterface.IsConnected() && KWP2000CommInterface.IsFirstWakeKWP2000();
         }
 
-        // Second wake stayed KWP1281. Full Read is the operation this session allows.
+        // A 9600 wake, or a second wake that stayed KWP1281. Full Read is the operation this session allows.
         public bool IsHeldKWP1281Session()
         {
             return KWP2000CommInterface.IsConnected() && KWP2000CommInterface.IsHeldKWP1281Session;
