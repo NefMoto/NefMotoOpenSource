@@ -58,7 +58,7 @@ The default is **57600**. If that fails, try **38400**, especially on a CH340 ca
 
 9600 and 19200 often fail on a CH340, with a wrong ACK, a NAK, or a bad readback. Prefer an FTDI cable at those rates. On Linux, set the FTDI latency timer to 2 ms. [Getting started — Cable](getting-started.md#cable). [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 
-FTDI and CH340 behave the same for KWP. The limits above are for boot mode. M5.9.2 does not use this baud. [M5.9.2](#m592)
+For KWP on a CH340, see [CH340 OK?](troubleshooting.md#faq). The limits above are for boot mode. M5.9.2 does not use this baud. [M5.9.2](#m592)
 
 ## Connect
 

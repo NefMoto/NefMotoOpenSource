@@ -110,6 +110,6 @@ Yes/No/Cancel prompt about persistent data on a sector that is **not** the boot 
 
 **In-car OK?** Often yes on ME7.1 with slow init; cluster K-line varies.
 
-**CH340 OK?** Yes for KWP, same path as FTDI. Bootmode: prefer 57600/38400; see [Bootmode](bootmode.md#baud).
+**CH340 OK?** Yes for KWP. A CH340 can miss the greeting length byte, and the connect sends the address once more. [CH340 slow init](../KWP2000.md#ch340-slow-init). Bootmode: prefer 57600/38400; see [Bootmode](bootmode.md#baud).
 
 **Wrong BT/BB layout on a KWP write?** **Wrong Flash Layout**, abort, opposite XML, **Diff Write Flash**. Entire erase does not fix it. [Wrong Flash Layout](#wrong-flash-layout)
