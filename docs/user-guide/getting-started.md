@@ -75,7 +75,7 @@ Tabs after you are connected:
 
 - **KWP2000 Info** — ident and DTCs (**Read ECU Info**, **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**)
 - **Flashing** — KWP2000 and bootmode read/write ([Flashing](flashing.md))
-- **EEPROM** — physical EEPROM read/write. Immo off, lockout reset, and clear `P0602` on a 95040, 95P08, or 95160 image ([Bootmode](bootmode.md)). Over KWP2000, **Read EEPROM** reads the chip through the mirror at `0x600000` ([Read EEPROM over KWP2000](bootmode.md#read-eeprom-over-kwp2000)).
+- **EEPROM** — physical EEPROM read/write. Immo off, lockout reset, and clear `P0602` on a 95040, 95P08, or 95160 image ([Bootmode](bootmode.md)). **Read EEPROM** over KWP2000 reads the chip through the ECU ([Read EEPROM over KWP2000](bootmode.md#read-eeprom-over-kwp2000)).
 - **KWP2000 Logging** — live variables. It is not [ME7Logger](https://nefariousmotorsports.com/forum/). Hidden when the protocol combo is **Boot Mode**.
 
 ### Options if you have issues or are a developer
@@ -84,7 +84,7 @@ Tabs after you are connected:
 
 ## Logging and DTCs
 
-**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** reports the page at `0x6001E0` and does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads ECU identification. The M5.9.2 OTP boot reads are in [After you connect](#after-you-connect). `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. Clear does not checksum the programming flag. See [Flashing — Command line](flashing.md#command-line).
+**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads ECU identification. OTP boot reads are in [M5.9.2](../M5.9.2.md). `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. See [Flashing — Command line](flashing.md#command-line).
 
 **KWP2000 Logging:** live variables while KWP2000 is connected. This is not [ME7Logger](https://nefariousmotorsports.com/forum/). After a flash write, logging stays broken until a complete power cycle ([Ident says RAM program after a write](troubleshooting.md#ident-says-ram-program-after-a-write)).
 
@@ -93,12 +93,10 @@ Tabs after you are connected:
 Slow init is the default. Use it on the bench and in the car unless you already know fast init works on that ECU.
 
 - Wait **at least 2.6 seconds** after a failed attempt before clicking Connect again. The ECU needs that idle time between slow inits.
-- In the car, K-line often goes through the cluster. That is slower and less predictable than a direct bench wire. A miss of the address complement is a handshake miss, not a CH340 5-baud failure.
+- In the car, K-line often goes through the cluster. That is slower and less predictable than a direct bench wire. A failed connect there is the handshake, not a bad CH340 chip.
 - **Verify cable in dumb mode** is on by default. A failure there usually means the adapter is not in dumb pass-through, or TX/RX echo is wrong.
 
-Slow init and fast init both work with FTDI and CH340. Other flash images differ. There is no automatic fallback from fast to slow.
-
-Every KWP connect logs the ECU part number when the ECU reports it. A KWP1281 exchange logs it as `KWP1281 connect info:`. Otherwise the tool asks for the KWP2000 identification fields right after connect and logs lines such as `ECU Vehicle Manufacturer Spare Part Number: ...`, without changing session or baud. An ECU that refuses that request stays connected.
+Slow init and fast init both work with FTDI and CH340. There is no automatic fallback from fast to slow.
 
 ## Fast init
 
@@ -125,9 +123,7 @@ Not saved (reset when you restart the app):
 
 **In the car:** ignition on as required by the car; engine usually off for programming. Expect cluster traffic on K-line. Prefer slow init. Patience on retries.
 
-On a handoff image with the engine running, slow init at `0x01` answers KWP1281 twice. Connect holds that session. It does not try `0x11` and it does not change baud. Read DTCs uses the KWP1281 block titles. To reach KWP2000, set the slow address to `0x11` or use fast init. With the engine stopped, the second `0x01` is already KWP2000 and stays at 10400 until a read or write. A first `0x01` that is already KWP2000 does the same. Both of those KWP2000 connects are the ME7 writer. They log the same key bytes as the M5.9.2 OTP boot. A refused `10 81` does not select the first-wake writer ([M5.9.2](../M5.9.2.md)).
-
-Three ME7.8 images and one ME7.4.4 image have no `0x01` record. Their KWP2000 record is `0x11`, so set the slow address to `0x11`. Seven ME7.2 images have no address record in the external image. Details are in [KWP2000](../KWP2000.md).
+With the engine running, slow init stays on the calibration session. To reach the normal session, use fast init or set the slow address to `0x11`. Some ECUs have no `0x01` address, so set slow to `0x11`. [KWP2000](../KWP2000.md).
 
 **On the bench:** direct K-line to the ECU, stable ground and +12 V, adapter in dumb mode.
 
@@ -143,7 +139,7 @@ Bootmode uses the same power rails and a different entry pin (often pin 24 on ME
 
 Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing FILE writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
 
-On an M5.9.2 OTP boot, `ecuflash kwp info` sends one `10 81`, then one `1A 87`. `7F 1A 12` reads the scaling table and each option in it, then `1A 9C` when the table omits flash status. That read sets communication timing from the limits when the record can be set. A negative reply on one option is skipped. No reply stops the read. A silent `1A 87` does not open the session again. A reply that is not ASCII prints its bytes in hex. When every nibble is a decimal digit, the line is the digits and `(BCD)` ([M5.9.2](../M5.9.2.md)).
+On an M5.9.2 OTP boot, info still reads the identification. DTC read and clear say that this boot does not support DTC. With pin 43 off, pass `--slow`. [M5.9.2](../M5.9.2.md).
 
 A first flash action should be a **read** (backup), not a write. Layout selection, BT vs BB, and write recovery: [Flashing](flashing.md) and [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 

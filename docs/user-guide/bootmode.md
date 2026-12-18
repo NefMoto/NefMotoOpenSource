@@ -20,13 +20,11 @@ M5.9.2 does not answer this loader. The hello you see is a cable echo. Use **KWP
 
 Set pin 43 to +12 V before you apply power, and leave it there for a write. Turn it off for Read Calibration, Read EEPROM, and DTCs. In the car that pin is usually OBD pin 13, bridged to pin 16.
 
-**Full Write** follows the Connect setting and tries `0x11`, then `0x01`. A file whose ident contains `/1/M3.8` or `/1/M5.9` is this ECU. Any other file is an ME7 write.
+A file whose ident contains `/1/M3.8` or `/1/M5.9` is this ECU. Any other file is an ME7 write. With no baud change the speed is 38400. Set the baud to 10400 or 9600 to stay at 10400.
 
-With no baud change the speed is 38400. Set the baud to 10400 or 9600 to stay at 10400. The speed byte goes out before the key.
+**Read Calibration** is not a full flash. **Read EEPROM** copies the 24C02: `ecuflash kwp read eeprom --slow FILE`.
 
-**Read Calibration** copies `0x0000`-`0xBFFF`. **Read EEPROM** copies the 24C02: `ecuflash kwp read eeprom --slow FILE`.
-
-If the write fails, power-cycle with pin 43 at +12 V and try again. [M5.9.2 write fails](troubleshooting.md#m592-write-fails). The byte order is in [M5.9.2](../M5.9.2.md).
+If the write fails, power-cycle with pin 43 at +12 V and try again. [M5.9.2 write fails](troubleshooting.md#m592-write-fails). [M5.9.2](../M5.9.2.md).
 
 ## Entry and power
 
@@ -91,7 +89,7 @@ After an EEPROM read or write, disconnect and connect again, or run **Read ECU I
 
 ## Bootmode EEPROM
 
-**Read EEPROM** reads the chip in boot mode, or through the ECU on a KWP2000 connection. **Write EEPROM** needs boot mode. **Read EEPROM Mirror** on **KWP2000 Info** is the KWP page at `0x6001E0`, not this chip.
+**Read EEPROM** reads the chip in boot mode, or through the ECU on a KWP2000 connection. **Write EEPROM** needs boot mode. **Read EEPROM Mirror** on **KWP2000 Info** is a KWP page, not this chip.
 
 ### Read EEPROM over KWP2000
 
@@ -126,7 +124,7 @@ Bytes past the map window, and any other part size, are plain hex.
 
 Highlighted text is the part number, tool ID, VIN, and immobilizer ID. Hover a highlighted character for the field name.
 
-A 256-byte image with the marker `12 68 30 12` at `0x00` and `0x60` is a 24C02. The legend then shows Immo, Software, and Part. Immo `0xA0` is enabled, `0x50` is disabled, and `0xF0` is none.
+A 24C02 image shows Immo, Software, and Part on the legend. [M5.9.2](../M5.9.2.md).
 
 The part dropdown stays on the boot-mode preset. Write, Immo, Lockout, and `P0602` stay off for that image.
 
@@ -150,9 +148,9 @@ These buttons edit the image on screen. **Write EEPROM** programs the chip. They
 
 **Backup before write** starts on. A pending edit then asks for a `.bin` of the image from before the edit.
 
-- **Immo Off** turns immo off when the pair is on. **Immo On** sets that pair back. Any other value refuses the edit. An image with the alternate id at `0x142` uses a different pair. Page checksums are corrected. [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md)
+- **Immo Off** turns immo off when the pair is on. **Immo On** sets that pair back. Any other value refuses the edit. An image with the alternate id uses a different pair. Page checksums are corrected. [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md)
 - **Reset Lockout** clears the lockout words. The `P0602` flag and counters stay. The button stays off when the words are already `00 00`
-- **Clear P0602** clears the flag at `0x1E8` and `0x1F8`. When that flag is already clear, the button reads **Set P0602**
+- **Clear P0602** clears the flag. When that flag is already clear, the button reads **Set P0602**
 
 ### Command line
 

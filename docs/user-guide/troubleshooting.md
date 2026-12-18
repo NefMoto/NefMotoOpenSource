@@ -25,7 +25,7 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 - Enable **Slow init timing log** and retry. Compare the handshake against a known-good cable if you have one. Clone cables fail on FTDI and CH340; that is not a CH340-only 5-baud bug.
 - If you just tried **Fast Init**, wait 2.6 seconds, then slow init.
 - Bench: stable +12 V and ground; K-line actually on the ECU. ME7.5: pin 121 at +12 V for programming — [Getting started — Bench](getting-started.md#bench-vs-in-the-car).
-- In-car: cluster on the K-line. A miss of the address complement is a handshake miss, not “CH340 cannot send the address.”
+- In-car: cluster on the K-line. A failed connect there is the handshake, not a bad CH340 chip.
 
 ## Fast init fails
 
@@ -35,13 +35,9 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 
 ## M5.9.2 write fails
 
-Switch the ECU supply off, then back on. Set pin 43 to +12 V before the supply comes back, and run **Full Write** again. The write uses the Connect method and tries `0x11`, then `0x01` when `0x11` is silent. Connect's scan of `0x10` gets no reply on this ECU. [M5.9.2](bootmode.md#m592)
+Switch the ECU supply off, then back on. Set pin 43 to +12 V before the supply comes back, and run **Full Write** again. [M5.9.2](bootmode.md#m592)
 
-Leaving the ECU powered does not clear a failed write.
-
-The write that finishes sends `10 85 50` at 38400, or `10 85 14` at 10400 with `--baud` 10400 or 9600, before the key. After that key the same byte is sent again, then timing, then erase. Sending the key first leaves the speed byte silent. `--slow` chooses slow init. The speed byte still comes from `--baud`.
-
-A fast init that answers `1A 95` and gets no reply to `1A 9B` is still at 10400. The speed byte has not gone out. MPPS can still identify with pin 43 at +12 V and can recover that silence. The mechanism is unknown. The ident lines are in [M5.9.2](../M5.9.2.md).
+Leaving the ECU powered does not clear a failed write. Pass `--slow` for slow init. With no `--baud` the speed is 38400. `--baud` 10400 or 9600 stays at 10400. [M5.9.2](../M5.9.2.md).
 
 ## Connect works, programming or flash fails
 

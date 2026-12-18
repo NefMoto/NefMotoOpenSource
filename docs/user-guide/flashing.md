@@ -50,7 +50,7 @@ A match is strong evidence of a mirror, not proof of the chip size. A mismatch u
 - **Full Write Flash** writes every sector in the layout
 - **Diff Write Flash** writes sectors whose checksum does not match the file. It is off for an M3.8.x/M5.9.2 file. A full match skips every sector and leaves the connection open. A write that erases a sector disconnects at the end
 - **Verify Write** is on by default. KWP reads the sector back. Boot mode checksums it on the ECU. A matching boot-mode sector is still skipped before erase
-- **Verify Read** is on by default. On a bottom-boot KWP read it checksums every sector. Unchecked, that read checksums only sectors 0-3, and a boot-mode read does not checksum. The box is off when sector 0 is not 16 KB at `0x800000`
+- **Verify Read** is on by default. On a bottom-boot KWP read it checksums every sector. Unchecked, that read checksums only sectors 0-3, and a boot-mode read does not checksum. The box is off when sector 0 is not 16 KB
 
 A KWP write opens a programming session first. If that session does not start, nothing is erased. If the ECU will not serve a checksum, the write asks before erasing every sector in the file. **Cancel** stops. **OK** writes every loaded sector.
 
@@ -121,17 +121,17 @@ ecuflash <kwp|bootmode> write <full|diff> image.bin
 - `-v`, `-vv`, and `-vvv` add USER, LOG, and DEV detail. `-d` prints the protocol trace.
 - `usb` lists each FTDI or CH340 cable. `--usb N` picks that index. The first free cable is used when it is omitted. [Getting started — Cable](getting-started.md#cable)
 - `layouts` prints the layout names. `--layout` with no name does the same.
-- `kwp info` reads the ECU identification. A trailing FILE saves the lines.
-- `kwp read eeprom --slow FILE` copies the 24C02, 256 bytes, with pin 43 off. It does not write the chip, and it is separate from `bootmode eeprom read`. A file with the marker `12 68 30 12` prints Immo, Software, and Part. Immo `0xA0` is enabled, `0x50` is disabled, and `0xF0` is none.
-- `kwp write full FILE` writes the file. An M3.8.x/M5.9.2 file is 128 KB or 256 KB with `/1/M3.8` or `/1/M5.9` in the ident, and it needs no layout. Fast init is the default. `--slow` selects slow init, and the wake tries `0x11`, then `0x01`. With no `--baud` the speed is 38400. `--baud` 10400 or 9600 stays at 10400. `--dry-run` reads the idents and closes before the speed byte. [M5.9.2](../M5.9.2.md)
+- `kwp info` reads the ECU identification. A trailing FILE saves the lines. No reply on fast init says to pass `--slow`.
+- `kwp read eeprom --slow FILE` copies the 24C02, 256 bytes, with pin 43 off. It does not write the chip, and it is separate from `bootmode eeprom read`. A 24C02 file prints Immo, Software, and Part. [M5.9.2](../M5.9.2.md)
+- `kwp write full FILE` writes the file. An M3.8.x/M5.9.2 file is 128 KB or 256 KB with `/1/M3.8` or `/1/M5.9` in the ident, and it needs no layout. Fast init is the default. `--slow` selects slow init. With no `--baud` the speed is 38400. `--baud` 10400 or 9600 stays at 10400. `--dry-run` reads the identification and stops before the write. [M5.9.2](../M5.9.2.md)
 - Any other file is an ME7 write and needs a matching layout. `kwp write diff` skips matching sectors. An M3.8.x/M5.9.2 file is refused
-- `kwp dtc read` and `kwp dtc clear` match **Read DTCs** and **Clear DTCs**. Clear leaves the programming flag set. Leave a programming session with an ignition cycle first. If fast init gets no reply, pass `--slow`. `kwp dtc obd` reads stored and pending codes at address `0x33`. [Getting started](getting-started.md#logging-and-dtcs)
+- `kwp dtc read` and `kwp dtc clear` match **Read DTCs** and **Clear DTCs**. Clear leaves the programming flag set. Leave a programming session with an ignition cycle first. If fast init gets no reply, pass `--slow`. On an M3/M5 OTP boot the command says OTP does not support DTC. `kwp dtc obd` reads stored and pending codes at address `0x33`. [Getting started](getting-started.md#logging-and-dtcs)
 - `bootmode info`, `bootmode verify`, and `bootmode reset` need the ECU already in boot mode. [Bootmode](bootmode.md#flash)
 - `bootmode eeprom read FILE` saves the chip. `bootmode eeprom write FILE` writes that file and asks first. The length has to match the part. With no part flag the CLI chooses the part and pin. `--95040` forces P4.7. `--95P08`, `--95080`, and `--95160` force P6.3. [Bootmode](bootmode.md#bootmode-eeprom)
 - `bootmode immo off` and `bootmode lockout clear` read the chip, edit it, save a backup, and write it back. The same part flags apply. A trailing FILE names the backup. An existing backup is left in place and the chip is not written. [Bootmode](bootmode.md#immo-lockout-and-p0602)
 - A write, verify, or EEPROM write takes one input FILE. A full read or EEPROM read takes one output FILE. A diff read takes BASE then OUT. An on-chip read takes LOW then HIGH. Info, DTC read, immo off, and lockout clear take an optional FILE.
 - `--layout` is a name from [Layout](#layout), or `1m`, `512k`, or `256k`. Case does not matter. A 1 MB, 512 KB, or 256 KB file selects `29F800BB`, `29F400BB`, or `29F200` when `--layout` is omitted. Any other length asks for `--layout`.
-- `kwp read cal` and `kwp write cal` need `--slow`. They transfer `0x0000`-`0xBFFF` on the held session. That is not a full flash. The wake stays at 10400. With no `--baud` the session is 38400. `--baud` 10400 or 9600 stays at 10400.
+- `kwp read cal` and `kwp write cal` need `--slow`. That transfer is not a full flash. The wake stays at 10400. With no `--baud` the session is 38400. `--baud` 10400 or 9600 stays at 10400. [M5.9.2](../M5.9.2.md)
 - Other KWP commands use fast init unless you pass `--slow`. The baud list is 124800, 52800, 38400, 10400, and 9600. The default is 124800.
 - Boot mode defaults to 57600. `--no-verify` matches clearing **Verify Read** or **Verify Write**.
 - Press Enter to continue. Ctrl-C aborts. `-f` answers the prompts. On **Sector Erase Failed**, `-f` stops the write and does not erase the whole chip.
