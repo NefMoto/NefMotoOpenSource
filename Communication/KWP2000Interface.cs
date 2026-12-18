@@ -1478,6 +1478,8 @@ namespace Communication
         string mSlowInitFailure;
         string mKwp1281ByteFailure;
         bool mKwp1281ByteFailureShown;
+        // No byte arrived. A bad complement echo is a different failure and is not retried.
+        const string Kwp1281NoByte = "Failed to read KWP1281 byte.";
 
         internal string SlowInitFailure
         {
@@ -1502,6 +1504,7 @@ namespace Communication
             mKwp1281ByteFailureShown = true;
             DisplayStatusMessage(mKwp1281ByteFailure, StatusMessageType.DEV);
         }
+
         private readonly Stopwatch mFastInitRequestSentWatch = new Stopwatch();
 
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2367,9 +2370,29 @@ namespace Communication
 
                             uint numBytesWritten = 0;
                             success &= mCommunicationDevice.Write(keyByteComp, keyByteComp.Length, ref numBytesWritten, 2) && (numBytesWritten == keyByteComp.Length);
-                            long msAtKeyByteComplementWrite = watch.ElapsedMilliseconds;
+                            // Write returning is the USB queue, not the byte on the wire. W4Max is the
+                            // echo below. No DisplayStatusMessage until that byte is in hand.
+                            int msAtKeyByteComplementWrite = (int)watch.ElapsedMilliseconds;
+                            byte[] keyComplementEcho = null;
+                            bool keyComplementEchoMissing = false;
+                            if (success && mConsumeTransmitEcho)
+                            {
+                                keyComplementEcho = new byte[1];
+                                bool echoRead = ReadOneByteWithin(keyComplementEcho, DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS, out numBytesRead) && (numBytesRead == keyComplementEcho.Length);
+                                success &= echoRead;
+                                keyComplementEchoMissing = !echoRead;
+                            }
+
+                            int msAtKeyByteComplementEcho = (int)watch.ElapsedMilliseconds;
                             watch.Stop();
-                            // End critical timing (W4 send). Logging below is after Write.
+                            // End critical timing (W4). Echo is in hand, or the wait ended.
+                            // KWP1281 sends the greeting length byte next. Do not log or SetTimeouts before that read.
+                            // CH340 can still drop that byte after a good echo. See the held-greeting retry.
+                            if (keyComplementEchoMissing)
+                            {
+                                NoteSlowInitFailure("The key byte complement echo was not read.");
+                                DisplayStatusMessage("Failed to read echo of key byte complement.", StatusMessageType.LOG);
+                            }
 
                             if (success && EnableSlowInitTimingLog)
                             {
@@ -2379,7 +2402,8 @@ namespace Communication
 
                             DisplayStatusMessage("Slow init sent key byte complement 0x"
                                 + keyByteComp[0].ToString("X2") + " at "
-                                + msAtKeyByteComplementWrite + " ms (W4 "
+                                + msAtKeyByteComplementWrite + " ms, echo at "
+                                + msAtKeyByteComplementEcho + " ms (W4 "
                                 + (uint)SlowInitConnectionTiming.W4Min + "-"
                                 + (uint)SlowInitConnectionTiming.W4Max + " ms).", StatusMessageType.LOG);
 
@@ -2394,29 +2418,18 @@ namespace Communication
                             {
                                 if (mConsumeTransmitEcho)
                                 {
-                                    byte[] echo = new byte[1];
-                                    success &= ReadOneByteWithin(echo, DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS, out numBytesRead) && (numBytesRead == echo.Length);
-
-                                    if (success)
+                                    DisplayStatusMessage("Slow init key byte complement echo: 0x"
+                                        + keyComplementEcho[0].ToString("X2")
+                                        + " (expected 0x" + keyByteComp[0].ToString("X2") + ").",
+                                        StatusMessageType.LOG);
+                                    if (keyComplementEcho[0] == keyByteComp[0])
                                     {
-                                        DisplayStatusMessage("Slow init key byte complement echo: 0x"
-                                            + echo[0].ToString("X2")
-                                            + " (expected 0x" + keyByteComp[0].ToString("X2") + ").",
-                                            StatusMessageType.LOG);
-                                        if (echo[0] == keyByteComp[0])
-                                        {
-                                            result = true;
-                                        }
-                                        else
-                                        {
-                                            NoteSlowInitFailure("The key byte complement echo did not match.");
-                                            DisplayStatusMessage("Key byte complement echo didn't match.", StatusMessageType.LOG);
-                                        }
+                                        result = true;
                                     }
                                     else
                                     {
-                                        NoteSlowInitFailure("The key byte complement echo was not read.");
-                                        DisplayStatusMessage("Failed to read echo of key byte complement.", StatusMessageType.LOG);
+                                        NoteSlowInitFailure("The key byte complement echo did not match.");
+                                        DisplayStatusMessage("Key byte complement echo didn't match.", StatusMessageType.LOG);
                                     }
                                 }
                                 else
@@ -2746,7 +2759,7 @@ namespace Communication
             else
             {
                 readByte = 0;
-                NoteKwp1281ByteFailure("Failed to read KWP1281 byte.");
+                NoteKwp1281ByteFailure(Kwp1281NoByte);
             }
 
             return result;
@@ -3441,13 +3454,40 @@ namespace Communication
                     //did the second slow init result in another KWP1281 session?
                     if (SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2))
                     {
-                        // The second wake did not become KWP2000. Hold this session for the calibration and 24C02 reads.
+                        // The second wake did not become KWP2000. DTC read, calibration, and the 24C02 read use this session.
                         // Do not end it, and do not try 0x11.
-                        DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " stayed KWP1281. Holding the session for a calibration read.", StatusMessageType.USER);
+                        // Do not log or SetTimeouts before this read. W4 ended when the echo was in hand.
+                        // CH340: the complement write is at 25 ms and the echo is back at 27-28 ms, same as FTDI,
+                        // and this read is already waiting. The length byte is still absent for the whole 1200 ms
+                        // timeout on some wakes. The driver reports no framing error. Key byte 0x01 still arrives,
+                        // so this is not a large baud miss. One more address recovers some of these. A second miss fails.
+                        // FTDI at the same clock does not miss.
                         KWP1281Block greeting;
-                        if (!KWP1281ReadBlock(out greeting))
+                        bool greetingOk = KWP1281ReadBlock(out greeting);
+                        DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " stayed KWP1281.", StatusMessageType.LOG);
+                        if (!greetingOk && (mKwp1281ByteFailure == Kwp1281NoByte))
+                        {
+                            // This line is before the next address. Nothing is logged between that echo and its read.
+                            DisplayStatusMessage("KWP1281 greeting length byte was not received. Sending the address again.", StatusMessageType.PROGRESS);
+                            watch.Reset();
+                            watch.Start();
+                            overshootMs = WaitUntilElapsedMs(watch, TimeBetweenSlowInitForKWP2000MS);
+                            slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
+                            LogWaitUntilOvershoot("kwp1281-greeting-retry", TimeBetweenSlowInitForKWP2000MS, overshootMs);
+                            if (slowInitSuccess && SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2))
+                            {
+                                greetingOk = KWP1281ReadBlock(out greeting);
+                            }
+                        }
+
+                        if (!greetingOk)
                         {
                             mSlowInitFailure = "KWP1281 greeting block was not received.";
+                            if (mKwp1281ByteFailure != null)
+                            {
+                                mSlowInitFailure += " " + mKwp1281ByteFailure;
+                            }
+
                             slowInitSuccess = false;
                         }
                         else
@@ -3467,7 +3507,6 @@ namespace Communication
                             Kwp1281ConnectInfo = ident;
                             IsHeldKWP1281Session = true;
                             HeldKWP1281Read.NoteConnectGreeting();
-                            DisplayStatusMessage("KWP1281 session held. Read Calibration reads 0x0000-0xBFFF, not the full flash.", StatusMessageType.USER);
                             ConnectionStatus = ConnectionStatusType.Connected;
                             return true;
                         }
