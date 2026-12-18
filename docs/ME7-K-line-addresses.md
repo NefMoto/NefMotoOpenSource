@@ -23,7 +23,7 @@ The table has 30-byte entries:
 
 Complements from +6: `0x11` → `0xEE`, `0x01` (KWP2000 entry) → `0xFE`, `0xFE` → `0x01`, `0x33` → `0xCC`.
 
-Key bytes in this table include the odd parity bit. KWP1281 `01 8A` is the connect log's `KB1=0x01 KB2=0x0A`. KWP2000 `EF 8F` is logged as `KB1=0x6F KB2=0x0F`.
+Key bytes in this table include the odd parity bit. KWP1281 `01 8A` is the connect log's `KB1=0x01 KB2=0x0A`. KWP2000 `EF 8F` is logged as `KB1=0x6F KB2=0x0F`. The KWP1281 row's +0x18 reload is the same 10400 value. After sync `0x55`, `01 8A` and `01 0A` stay at 10400. `0A` is `8A` with the parity bit missing, and the complement is still `0x75`.
 
 Two table shapes:
 

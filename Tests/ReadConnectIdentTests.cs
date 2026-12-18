@@ -104,10 +104,23 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x8A));
             Assert.True(KWP2000Interface.KeyByteHasOddParity(0x01));
             Assert.Equal(0x01, KWP2000Interface.KeyByteWithOddParity(0x01));
-            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x8A));
-            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x0A));
-            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0xEF, 0x8F));
-            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(9600, 0x01, 0x8A));
+        }
+
+        [Theory]
+        [InlineData("8D0907551M", 0x55, 0x0A, 10400u, 0x75)]
+        [InlineData("8D0907557P", 0x95, 0x8A, 9600u, 0x75)]
+        [InlineData("8N0906018CB", 0x55, 0x8A, 10400u, 0x75)]
+        [InlineData("07K906032CM", 0x55, 0x8F, 10400u, 0x70)]
+        public void Slow_init_listen_matches_the_capture(string ecu, byte sync, byte rawKey2, uint baud, byte complement)
+        {
+            Assert.True(KWP2000Interface.SlowInitBaudAfterSync(10400, true, sync) == baud, ecu);
+            Assert.True(KWP2000Interface.SlowInitKeyComplement(rawKey2) == complement, ecu);
+        }
+
+        [Fact]
+        public void Cold_slow_init_idle_is_2_6_s_for_07K906032CM()
+        {
+            Assert.Equal(2600u, KWP2000Interface.ColdInitIdleMs);
         }
 
         [Fact]

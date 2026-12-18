@@ -813,20 +813,20 @@ namespace Communication
             return (byte)(keyByte ^ (byte)KeyByte2.OddParityBit);
         }
 
-        // A 10400 frame of the KWP1281 pair is still 9600, even when the parity bit landed.
-        internal static bool SlowInitListenBaudIs9600(uint baud, byte rawKey1, byte rawKey2)
+        // Sync 0x55 keeps listenBaud. Any other sync, or no sync, is the 9600 listen.
+        internal static uint SlowInitBaudAfterSync(uint listenBaud, bool gotSync, byte sync)
         {
-            if (baud != (uint)KWP2000BaudRates.BAUD_10400)
+            if (gotSync && (sync == 0x55))
             {
-                return false;
+                return listenBaud;
             }
 
-            if (((rawKey1 & 0x7F) == KWP_1281_PROTOCOL_KEY_BYTE_1) && ((rawKey2 & 0x7F) == KWP_1281_PROTOCOL_KEY_BYTE_2))
-            {
-                return true;
-            }
+            return (uint)KWP2000BaudRates.BAUD_9600;
+        }
 
-            return !KeyByteHasOddParity(rawKey2);
+        internal static byte SlowInitKeyComplement(byte rawKey2)
+        {
+            return (byte)~KeyByteWithOddParity(rawKey2);
         }
 
         protected static bool IsKeyByte1ValidKWP2000(byte keyByte1, bool validateParity)
@@ -1739,6 +1739,9 @@ namespace Communication
             W5Min = 300//min idle time before the tester retransmitting an address byte
         };
 
+        // Cold slow init and fast init. W0Min + W5Min is 302 ms. 07K906032CM does not answer that.
+        internal const uint ColdInitIdleMs = 2600;
+
         private const uint KWP1281_ECU_BYTE_READ_TIMEOUT_MS = 1200;
         private const uint SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS = 100;//W4Max 50 ms + margin for USB serial (CH340)
         private const uint DUMB_ADAPTER_ECHO_READ_TIMEOUT_MS = 100;
@@ -2176,7 +2179,6 @@ namespace Communication
         protected internal bool SendSlowInit(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out byte keyByte1, out byte keyByte2, uint listenBaud = 10400, bool guessBaud = true, uint syncReadTimeoutMs = 0, bool reportPercent = true)
         {
             uint PRIMARY_SLOW_INIT_BAUD_RATE = listenBaud;
-            const uint SECONDARY_SLOW_INIT_BAUD_RATE = 9600;
 
             bool result = false;
             keyByte1 = 0; keyByte2 = 0;
@@ -2316,7 +2318,7 @@ namespace Communication
                                 }
                                 else
                                 {
-                                    currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
+                                    currentBaudRate = SlowInitBaudAfterSync(currentBaudRate, true, syncByte[0]);
                                     success &= WaitForDeviceTransmitDrain(SLOW_INIT_TX_DRAIN_TIMEOUT_MS);
                                     success &= mCommunicationDevice.SetBaudRate(currentBaudRate);
 
@@ -2349,7 +2351,7 @@ namespace Communication
                         {
                             readSyncByte = true;
 
-                            currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
+                            currentBaudRate = SlowInitBaudAfterSync(currentBaudRate, false, 0);
                             success &= WaitForDeviceTransmitDrain(SLOW_INIT_TX_DRAIN_TIMEOUT_MS);
                             success &= mCommunicationDevice.SetBaudRate(currentBaudRate);
 
@@ -2420,25 +2422,11 @@ namespace Communication
                                     // (issue #95 / #76 DisplayStatusMessage can exceed W4Max on a loaded host).
                                     success &= mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
 
-                                    byte lastKeyByte = keyBytes[keyBytes.Count - 1];
-                                    bool framedAt9600 = false;
-                                    if (success && SlowInitListenBaudIs9600(currentBaudRate, keyBytes[0], lastKeyByte))
-                                    {
-                                        if (mCommunicationDevice.SetBaudRate(SECONDARY_SLOW_INIT_BAUD_RATE))
-                                        {
-                                            currentBaudRate = SECONDARY_SLOW_INIT_BAUD_RATE;
-                                            lastKeyByte = KeyByteWithOddParity(lastKeyByte);
-                                            keyBytes[keyBytes.Count - 1] = lastKeyByte;
-                                            framedAt9600 = true;
-                                        }
-                                        else
-                                        {
-                                            success = false;
-                                        }
-                                    }
+                                    byte rawKey2 = keyBytes[keyBytes.Count - 1];
+                                    keyBytes[keyBytes.Count - 1] = KeyByteWithOddParity(rawKey2);
 
                                     byte[] keyByteComp = new byte[1];
-                                    keyByteComp[0] = (byte)~lastKeyByte;
+                                    keyByteComp[0] = SlowInitKeyComplement(rawKey2);
 
                                     while (watch.ElapsedMilliseconds < (uint)SlowInitConnectionTiming.W4Min) ;//busy loop
 
@@ -2459,10 +2447,6 @@ namespace Communication
                                         + msAtKeyByteComplementWrite + " ms (W4 "
                                         + (uint)SlowInitConnectionTiming.W4Min + "-"
                                         + (uint)SlowInitConnectionTiming.W4Max + " ms).", StatusMessageType.LOG);
-                                    if (framedAt9600)
-                                    {
-                                        DisplayStatusMessage("10400 framed a 9600 key byte. Session baud is 9600.", StatusMessageType.LOG);
-                                    }
 
                                     if (EnableSlowInitTimingLog)
                                     {
@@ -3395,16 +3379,14 @@ namespace Communication
                     DisplayStatusMessage("Slow init: user address 0x11 - direct KWP2000 slow init (no KWP1281 first). Images that start KWP2000 at 0x01 have no 0x11 entry.", StatusMessageType.LOG);
                 }
 
-                // Cold-connect trial: W0Min + W5Min (302 ms). The 1500 ms gap after a
-                // KWP1281 session is unchanged. Restore 2600 if a cold programming-session
-                // connect or a cold ME7 connect does not answer.
+                // The 1500 ms gap after a KWP1281 session is unchanged.
+                // Finish the idle before the USER line. That write made a 302 ms gap answer.
                 Stopwatch watch = new Stopwatch(); watch.Start();
-                const uint idleTime = (uint)SlowInitConnectionTiming.W0Min + (uint)SlowInitConnectionTiming.W5Min;
-                long overshootMs = WaitUntilElapsedMs(watch, idleTime);
+                long overshootMs = WaitUntilElapsedMs(watch, ColdInitIdleMs);
 
                 DisplayStatusMessage("Connecting to address 0x" + mConnectAddress.ToString("X2") + ".", StatusMessageType.USER);
                 slowInitSuccess = SendSlowInit(mConnectAddress, SlowInitDataBits.Eight, SlowInitParity.None, out keyByte1, out keyByte2);
-                LogWaitUntilOvershoot("slow-init-idle", idleTime, overshootMs);
+                LogWaitUntilOvershoot("slow-init-idle", ColdInitIdleMs, overshootMs);
 
                 if (slowInitSuccess)
                 {
@@ -3889,7 +3871,7 @@ connectEndTime = connectStartTime + connectTime + 3;
 
         protected bool Connect_FastInit_FTDI_UsingBreak()
         {
-            const long idleTimeMS = 2600;//VW needs 2.6 seconds between inits//325;//300 min
+            const long idleTimeMS = ColdInitIdleMs;
             long lowTimeTicks = (long)(Stopwatch.Frequency * (25.0 + FastInitLowHighTimeOffsetMS) / 1000.0);//25ms
             long highTimeTicks = (long)(Stopwatch.Frequency * (25.0 + FastInitLowHighTimeOffsetMS) / 1000.0);//25ms
 
