@@ -28,7 +28,7 @@ RID ?= $(rid_$(shell uname -s)_$(shell uname -m))
 ECUFLASH_PUBLISH_DIR := publish/ecuflash-$(RID)
 ECUFLASH_TARBALL := publish/ecuflash-$(FULL_VERSION)-$(RID).tar.gz
 
-.PHONY: all debug release test clean installer publish ecuflash help force
+.PHONY: all debug release test bench clean installer publish ecuflash help force
 
 all: debug
 
@@ -44,6 +44,10 @@ ecuflash/bin/Release/ecuflash.exe: $(RELEASE_DIR)/NefMotoECUFlasher.exe
 test: build
 	@echo "Running tests ($(CONFIG))..."
 	@dotnet test Tests/NefMotoOpenSource.Tests.csproj --configuration $(CONFIG) --no-build --verbosity normal
+
+bench: build
+	@echo "Live bench ($(CONFIG)). One cable, ECU on."
+	@NEF_BENCH=1 dotnet test Tests/NefMotoOpenSource.Tests.csproj --configuration $(CONFIG) --no-build --verbosity normal --filter Category=Live
 
 build:
 	@echo "Building with dotnet ($(CONFIG))..."
@@ -90,6 +94,7 @@ help:
 	@echo "  make debug     - Build in Debug configuration (default)"
 	@echo "  make release   - Build in Release configuration"
 	@echo "  make test      - Build and run unit tests"
+	@echo "  make bench     - Live kwp info and dtc read on the first cable"
 	@echo "  make publish   - Framework-dependent publish folder (not MSI)"
 	@echo "  make ecuflash  - Self-contained ecuflash tar.gz (RID from uname on Linux and macOS)"
 	@echo "  make ecuflash RID=linux-x64 - Same, with an explicit RID"
