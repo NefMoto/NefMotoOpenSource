@@ -91,7 +91,7 @@ Do not use a full erase to fix a BT/BB mismatch.
 
 ## Command line
 
-`ecuflash.exe` is in `C:\Program Files\NefMotoECUFlasher`, next to the memory layouts. Flash read and write match this tab and ask before connecting. Info, DTC, verify, reset, immo off, and lockout clear connect without that prompt.
+`ecuflash.exe` stays in `C:\Program Files\NefMotoECUFlasher`, next to the memory layouts, and setup adds `bin` to the machine PATH, so open a new command window before `ecuflash` works from another directory. Flash read and write match this tab and ask before connecting. Info, DTC, verify, reset, immo off, and lockout clear connect without that prompt.
 
 ```text
 ecuflash --version

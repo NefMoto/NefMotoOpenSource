@@ -30,6 +30,7 @@
 
     <Feature Id="ProductFeature" Title="$(var.ProductName)" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="EcuflashPath" />
       <ComponentGroupRef Id="RuntimeDlls" />
       <ComponentGroupRef Id="MemoryLayouts" />
       <ComponentGroupRef Id="ApplicationShortcuts" />
@@ -114,6 +115,7 @@
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="$(var.ProductName)">
         <Directory Id="MemoryLayoutsFolder" Name="MemoryLayouts" />
+        <Directory Id="EcuflashBinFolder" Name="bin" />
         <Directory Id="RuntimesFolder" Name="runtimes">
           <Directory Id="WinFolder" Name="win">
             <Directory Id="LibFolder" Name="lib">
@@ -187,6 +189,14 @@
       </Component>
       <Component Id="ecuflash.deps.json" Guid="*">
         <File Id="ecuflash.deps.json" Name="ecuflash.deps.json" Source="$(var.Ecuflash_TargetDir)ecuflash.deps.json" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <!-- ecuflash.exe stays in INSTALLFOLDER. Only bin is added to PATH. -->
+    <ComponentGroup Id="EcuflashPath" Directory="EcuflashBinFolder">
+      <Component Id="ecuflash.cmd" Guid="*">
+        <File Id="ecuflash.cmd" Name="ecuflash.cmd" Source="Installer\ecuflash.cmd" KeyPath="yes" />
+        <RemoveFolder Id="RemoveEcuflashBinFolder" On="uninstall" />
+        <Environment Id="EcuflashPath" Name="PATH" Value="[EcuflashBinFolder]" Permanent="no" Part="last" Action="set" System="yes" />
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="RuntimeDlls" Directory="RuntimeTfmFolder">

@@ -49,7 +49,7 @@ build:
 	@echo "Building with dotnet ($(CONFIG))..."
 	FULL_VERSION=$(FULL_VERSION) dotnet build ECUFlasher.sln --configuration $(CONFIG) --verbosity minimal
 
-installer $(INSTALLER): $(RELEASE_DIR)/NefMotoECUFlasher.exe ecuflash/bin/Release/ecuflash.exe Installer/Product.wxs Makefile Directory.Build.props .config/dotnet-tools.json Installer/installer.ps1
+installer $(INSTALLER): $(RELEASE_DIR)/NefMotoECUFlasher.exe ecuflash/bin/Release/ecuflash.exe Installer/Product.wxs Installer/ecuflash.cmd Makefile Directory.Build.props .config/dotnet-tools.json Installer/installer.ps1
 	@echo "Building $(INSTALLER) ($(FULL_VERSION), $(NET_TFM))..."
 	@FULL_VERSION=$(FULL_VERSION) NET_TFM=$(NET_TFM) DOTNET_MAJOR=$(DOTNET_MAJOR) \
 	ECUFlasher_TargetDir="$(RELEASE_DIR)/" \

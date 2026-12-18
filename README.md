@@ -96,7 +96,7 @@ Pre-built releases are available at: <https://github.com/NefMoto/NefMotoOpenSour
 
 Install steps: [Getting started](docs/user-guide/getting-started.md#install).
 
-The MSI is 64-bit and installs to `C:\Program Files\NefMotoECUFlasher`. Upgrading from an older x86 install should replace the copy under Program Files (x86). The MSI is Windows only. On macOS and Linux, download the matching self-contained `ecuflash-*-osx-*.tar.gz` or `ecuflash-*-linux-*.tar.gz` from the release page, or build from source. [Getting started](docs/user-guide/getting-started.md#install), [BUILDING.md](docs/BUILDING.md)
+The MSI is 64-bit and installs to `C:\Program Files\NefMotoECUFlasher`, adding `bin` to the machine PATH. Upgrading from an older x86 install should replace the copy under Program Files (x86). The MSI is Windows only. On macOS and Linux, download the matching self-contained `ecuflash-*-osx-*.tar.gz` or `ecuflash-*-linux-*.tar.gz` from the release page, or build from source. [Getting started](docs/user-guide/getting-started.md#install), [BUILDING.md](docs/BUILDING.md)
 
 ## Requirements
 
