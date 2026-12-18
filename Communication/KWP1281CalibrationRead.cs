@@ -545,6 +545,19 @@ namespace Communication
             mDtcRequested = true;
         }
 
+        internal void RequestIdent(Action<bool> finished)
+        {
+            mIdentFinished = finished;
+            mIdentRequested = true;
+        }
+
+        // Info prints the greeting and disconnects. The send thread must send
+        // 0x06 and read the reply before the cable drops.
+        internal void RequestClose()
+        {
+            mCloseRequested = true;
+        }
+
         private void BeginKWP1281Read(Action<bool, byte[], byte[]> finished, Action<float> progress, bool eepromOnly)
         {
             mKWP1281ReadCancel = false;
@@ -564,6 +577,40 @@ namespace Communication
 
         internal bool Execute()
         {
+            if (mCloseRequested)
+            {
+                mCloseRequested = false;
+                if (mHost.IsHeldKWP1281Session && !mDialogueEnded)
+                {
+                    CloseHeldKWP1281();
+                }
+                else if (mHost.ConnectionStatus == CommunicationInterface.ConnectionStatusType.Connected)
+                {
+                    mHost.ConnectionStatus = CommunicationInterface.ConnectionStatusType.Disconnected;
+                }
+
+                return true;
+            }
+
+            if (mIdentRequested)
+            {
+                mIdentRequested = false;
+                Action<bool> identFinished = mIdentFinished;
+                mIdentFinished = null;
+                bool identOk = false;
+                if (mHost.IsHeldKWP1281Session)
+                {
+                    identOk = ReadHeldIdent();
+                }
+
+                if (identFinished != null)
+                {
+                    identFinished(identOk);
+                }
+
+                return true;
+            }
+
             if (mDtcRequested)
             {
                 mDtcRequested = false;
@@ -624,6 +671,11 @@ namespace Communication
         private bool mDtcRequested;
         private bool mDtcClear;
         private Action<bool, string> mDtcFinished;
+        private bool mIdentRequested;
+        private Action<bool> mIdentFinished;
+        private volatile bool mCloseRequested;
+        private bool mDialogueEnded;
+        private bool mGreetingFinished;
 
         // Continue a greeting that is still unanswered. Otherwise wake, then read faults with block 0x07.
         // Clear is block 0x05, and only after the first read answered.
@@ -703,8 +755,35 @@ namespace Communication
             return true;
         }
 
+        // Continue the greeting, then leave the ECU waiting for the next tester block.
+        private bool ReadHeldIdent()
+        {
+            bool continued = UseConnectGreeting();
+            if (!continued && !WakeForKWP1281Read())
+            {
+                return false;
+            }
+
+            if (FinishGreeting())
+            {
+                return true;
+            }
+
+            if (!continued || !WakeForKWP1281Read())
+            {
+                return false;
+            }
+
+            return FinishGreeting();
+        }
+
         private bool FinishGreeting()
         {
+            if (mGreetingFinished)
+            {
+                return true;
+            }
+
             if (!AckCurrent())
             {
                 return false;
@@ -721,9 +800,12 @@ namespace Communication
                 mHost.mKWP1281BlockCounter = block.mBlockCounter;
                 if (block.mBlockTitle == (byte)KWP2000Interface.KWP1281BlockTitle.Acknowledge)
                 {
+                    mGreetingFinished = true;
+                    mHost.LogHeldIdent();
                     return true;
                 }
 
+                mHost.NoteHeldIdentBlock(block);
                 if (!AckCurrent())
                 {
                     return false;
@@ -818,12 +900,17 @@ namespace Communication
 
         private void SendEndBlock()
         {
+            PauseBeforeTesterBlock();
             if (!SendTitle((byte)KWP2000Interface.KWP1281BlockTitle.RequestEndCommunication))
             {
                 return;
             }
 
-            mHost.KWP1281ReadBlock(out _);
+            // 0x06 was accepted. A missing ack still means the tester is done.
+            // Sending 0x06 again makes the next slow init wait.
+            mDialogueEnded = true;
+            KWP2000Interface.KWP1281Block reply;
+            mHost.KWP1281ReadBlock(out reply);
         }
 
         private bool SendTitle(byte title)
@@ -884,6 +971,8 @@ namespace Communication
         internal void NoteConnectGreeting()
         {
             mConnectGreetingTicks = Stopwatch.GetTimestamp();
+            mDialogueEnded = false;
+            mGreetingFinished = false;
         }
 
         internal void ClearConnectGreeting()
@@ -943,6 +1032,8 @@ namespace Communication
             }
 
             mHost.mKWP1281BlockCounter = greeting.mBlockCounter;
+            mHost.NoteHeldGreeting(greeting);
+            mGreetingFinished = false;
             return true;
         }
 
@@ -1137,6 +1228,18 @@ namespace Communication
             if (!mHost.IsHeldKWP1281Session)
             {
                 return;
+            }
+
+            // The connect read the greeting and did not ack it. 0x06 is not that ack.
+            // The ECU stays in the dialogue, and the next 5-baud address gets no sync byte.
+            long started = mConnectGreetingTicks;
+            mConnectGreetingTicks = 0;
+            if (!mGreetingFinished && KWP1281CalibrationRead.GreetingStillOpen(started, Stopwatch.GetTimestamp(), Stopwatch.Frequency, mHost.TimeBetweenSlowInitForKWP2000MS))
+            {
+                if (!FinishGreeting())
+                {
+                    mHost.DisplayStatusMessage("KWP1281 greeting was not finished.", StatusMessageType.LOG);
+                }
             }
 
             SendEndBlock();
