@@ -816,6 +816,16 @@ namespace Communication
             return false;
         }
 
+        private void SendEndBlock()
+        {
+            if (!SendTitle((byte)KWP2000Interface.KWP1281BlockTitle.RequestEndCommunication))
+            {
+                return;
+            }
+
+            mHost.KWP1281ReadBlock(out _);
+        }
+
         private bool SendTitle(byte title)
         {
             mHost.mKWP1281BlockCounter++;
@@ -1113,7 +1123,7 @@ namespace Communication
         // request slow-inits on this port. Tester present is not sent here.
         private void EndHeldKWP1281Dialogue()
         {
-            SendTitle((byte)KWP2000Interface.KWP1281BlockTitle.RequestEndCommunication);
+            SendEndBlock();
             mHost.ClearMessageBuffers();
             mHost.mP2ECUResponseTimeOut.Reset();
             mHost.mP2ECUResponseTimeOut.Start();
@@ -1129,7 +1139,7 @@ namespace Communication
                 return;
             }
 
-            SendTitle((byte)KWP2000Interface.KWP1281BlockTitle.RequestEndCommunication);
+            SendEndBlock();
             mHost.DisplayStatusMessage("KWP1281 session closed.", StatusMessageType.USER);
             mHost.ConnectionStatus = CommunicationInterface.ConnectionStatusType.Disconnected;
         }
