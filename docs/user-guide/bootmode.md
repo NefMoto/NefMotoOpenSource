@@ -150,7 +150,7 @@ These buttons edit the image on screen. **Write EEPROM** programs the chip. They
 
 **Backup before write** starts on. A pending edit then asks for a `.bin` of the image from before the edit.
 
-- **Immo Off** turns immo off when the pair is on. **Immo On** sets that pair back. Any other value refuses the edit. A `07K906032` image uses a different pair. Page checksums are corrected. [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md)
+- **Immo Off** turns immo off when the pair is on. **Immo On** sets that pair back. Any other value refuses the edit. An image with the alternate id at `0x142` uses a different pair. Page checksums are corrected. [ME7 EEPROM immobilizer](../ME7-eeprom-immo.md)
 - **Reset Lockout** clears the lockout words. The `P0602` flag and counters stay. The button stays off when the words are already `00 00`
 - **Clear P0602** clears the flag at `0x1E8` and `0x1F8`. When that flag is already clear, the button reads **Set P0602**
 

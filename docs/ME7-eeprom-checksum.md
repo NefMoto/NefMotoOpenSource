@@ -25,7 +25,7 @@ The shipped descriptor list is the ME7.1 and ME7.5 map. `TryCopyImageTable` repl
 
 ## ME7.1.1 95160
 
-The chip is 2048 bytes, a 16-bit address, chip select P6.3. A type 0 read lines up at byte 0. Immo Off uses the same map window as a `95P08` and changes `0x012` and `0x022`. Page 1 and page 2 checksums change when those bytes change. Page 0 and the bytes outside that window stay as loaded. A `07K906032` image with that part number at `0x142`, whose pair is not `0x01`, `0x02`, or `0x04`, writes `0x33` at `0x00C` and `0x01C` instead, and corrects page 1 when `0x01C` changes. See [ME7 EEPROM immobilizer](ME7-eeprom-immo.md).
+The chip is 2048 bytes, a 16-bit address, chip select P6.3. A type 0 read lines up at byte 0. Immo Off uses the same map window as a `95P08` and changes `0x012` and `0x022`. Page 1 and page 2 checksums change when those bytes change. Page 0 and the bytes outside that window stay as loaded. An image whose bytes at `0x142` are the alternate id, and whose pair is not `0x01`, `0x02`, or `0x04`, writes `0x33` at `0x00C` and `0x01C` instead, and corrects page 1 when `0x01C` changes. See [ME7 EEPROM immobilizer](ME7-eeprom-immo.md).
 
 On a `95160`, a blank page still counts as present, and page 31 is read with bit 6 clear.
 
