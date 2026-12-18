@@ -626,7 +626,7 @@ namespace Ecuflash
             if (!up)
             {
                 Error(initName + " init was not answered.");
-                if (!request.Slow && (request.DtcRead || request.DtcClear))
+                if (!request.Slow && (request.Info || request.DtcRead || request.DtcClear))
                 {
                     Error("Pass --slow.");
                 }
@@ -2476,7 +2476,24 @@ namespace Ecuflash
                 return;
             }
 
-            if (status != CommunicationInterface.ConnectionStatusType.Disconnected)
+            // KWP2000 sends 0x82. Forcing Disconnected skips that, and the next
+            // 5-baud address is ignored until P3.
+            if (status == CommunicationInterface.ConnectionStatusType.Connected)
+            {
+                kwp.DisconnectFromECU();
+            }
+
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while ((kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.Disconnected)
+                && (kwp.ConnectionStatus != CommunicationInterface.ConnectionStatusType.CommunicationTerminated)
+                && (DateTime.UtcNow < until))
+            {
+                Thread.Sleep(20);
+            }
+
+            status = kwp.ConnectionStatus;
+            if ((status != CommunicationInterface.ConnectionStatusType.Disconnected)
+                && (status != CommunicationInterface.ConnectionStatusType.CommunicationTerminated))
             {
                 kwp.ConnectionStatus = CommunicationInterface.ConnectionStatusType.Disconnected;
             }

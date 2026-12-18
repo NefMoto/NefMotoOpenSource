@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 Contact by Email: nyet@nyet.org
 */
 
+using System.Diagnostics;
 using Communication;
 using Xunit;
 
@@ -104,10 +105,79 @@ namespace NefMotoOpenSource.Tests
             Assert.Equal(0x8A, KWP2000Interface.KeyByteWithOddParity(0x8A));
             Assert.True(KWP2000Interface.KeyByteHasOddParity(0x01));
             Assert.Equal(0x01, KWP2000Interface.KeyByteWithOddParity(0x01));
-            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x8A));
-            Assert.True(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0x01, 0x0A));
-            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(10400, 0xEF, 0x8F));
-            Assert.False(KWP2000Interface.SlowInitListenBaudIs9600(9600, 0x01, 0x8A));
+        }
+
+        [Theory]
+        [InlineData("8D0907551M", 0x55, 0x0A, 10400u, 0x75)]
+        [InlineData("8D0907557P", 0x95, 0x8A, 9600u, 0x75)]
+        [InlineData("8N0906018CB", 0x55, 0x8A, 10400u, 0x75)]
+        [InlineData("07K906032CM", 0x55, 0x8F, 10400u, 0x70)]
+        public void Slow_init_listen_matches_the_capture(string ecu, byte sync, byte rawKey2, uint baud, byte complement)
+        {
+            Assert.True(KWP2000Interface.SlowInitBaudAfterSync(10400, sync) == baud, ecu);
+            Assert.True(KWP2000Interface.SlowInitKeyComplement(rawKey2) == complement, ecu);
+        }
+
+        [Fact]
+        public void Cold_slow_init_idle_is_2_6_s_for_07K906032CM()
+        {
+            Assert.Equal(2600u, KWP2000Interface.ColdInitIdleMs);
+        }
+
+        [Fact]
+        public void Slow_init_handshake_reads_key_bytes_10_ms_apart()
+        {
+            var line = new ScriptedLine(new byte[] { 0x55, 0x01, 0x8A }, new[] { 0, 10, 10 });
+            var host = new HandshakeHost(line);
+            bool ok = host.ReadSlowInitHandshake(0x01, 10400, true, 50, out byte key1, out byte key2);
+
+            Assert.True(ok);
+            Assert.Equal(0x01, key1);
+            Assert.Equal(0x0A, key2);
+            Assert.Equal(10400u, host.DiagnosticSessionBaudRate);
+            Assert.Contains((byte)0x75, line.Written);
+            Assert.DoesNotContain(9600u, line.Bauds);
+        }
+
+        [Fact]
+        public void Slow_init_handshake_takes_a_late_complement_echo()
+        {
+            var line = new ScriptedLine(new byte[] { 0x55, 0x01, 0x8A }, new[] { 0, 10, 10 }, 1);
+            var host = new HandshakeHost(line);
+            bool ok = host.ReadSlowInitHandshake(0x01, 10400, true, 50, out byte key1, out byte key2);
+
+            Assert.True(ok);
+            Assert.Equal(0x01, key1);
+            Assert.Equal(0x0A, key2);
+            Assert.Equal(10400u, host.DiagnosticSessionBaudRate);
+            Assert.Contains((byte)0x75, line.Written);
+            Assert.DoesNotContain(9600u, line.Bauds);
+        }
+
+        [Fact]
+        public void Slow_init_handshake_stops_when_sync_is_missing()
+        {
+            var line = new ScriptedLine(new byte[0], new int[0]);
+            var host = new HandshakeHost(line);
+            bool ok = host.ReadSlowInitHandshake(0x01, 10400, true, 30, out byte key1, out byte key2);
+
+            Assert.False(ok);
+            Assert.Equal(0, key1);
+            Assert.Equal(0, key2);
+            Assert.Equal("The sync byte was not read.", host.SlowInitFailure);
+            Assert.DoesNotContain(9600u, line.Bauds);
+        }
+
+        [Fact]
+        public void Kwp1281_block_reports_one_miss_after_one_byte()
+        {
+            var line = new ScriptedLine(new byte[] { 0x03 }, new[] { 0 });
+            var host = new HandshakeHost(line);
+            bool ok = host.KWP1281ReadBlock(out KWP2000Interface.KWP1281Block block);
+
+            Assert.False(ok);
+            Assert.Null(block);
+            Assert.Equal(new[] { "Failed to read KWP1281 byte." }, host.Lines);
         }
 
         [Fact]
@@ -200,6 +270,157 @@ namespace NefMotoOpenSource.Tests
             List<string> lines = KWP2000Interface.IdentLinesForPrint(null, "PART      ");
 
             Assert.Equal(new[] { "Part Number:      PART" }, lines);
+        }
+
+        sealed class HandshakeHost : KWP2000Interface
+        {
+            public readonly List<string> Lines;
+
+            public HandshakeHost(ScriptedLine line)
+                : this(line, new List<string>())
+            {
+            }
+
+            HandshakeHost(ScriptedLine line, List<string> lines)
+                : base((message, type) => lines.Add(message))
+            {
+                Lines = lines;
+                mCommunicationDevice = line;
+            }
+        }
+
+        sealed class ScriptedLine : ICommunicationDevice
+        {
+            readonly byte[] ecu;
+            readonly int[] gapMs;
+            int index;
+            bool gapArmed;
+            Stopwatch gap = new Stopwatch();
+            bool echoPending;
+            int echoSkips;
+            byte echo;
+
+            public ScriptedLine(byte[] ecuBytes, int[] gaps, int lateEchoReads = 0)
+            {
+                ecu = ecuBytes ?? new byte[0];
+                gapMs = gaps ?? new int[0];
+                echoSkips = lateEchoReads;
+            }
+
+            public List<uint> Bauds { get; } = new List<uint>();
+
+            public List<byte> Written { get; } = new List<byte>();
+
+            public bool IsOpen { get { return true; } }
+
+            public DeviceType Type { get { return DeviceType.FTDI; } }
+
+            public string DeviceName { get { return "script"; } }
+
+            public string SerialNumber { get { return ""; } }
+
+            public bool Open(DeviceInfo deviceInfo) { return true; }
+
+            public void Close() { }
+
+            public bool Reset() { return true; }
+
+            public bool Purge(PurgeType purgeType) { return true; }
+
+            public bool SetBaudRate(uint baudRate)
+            {
+                Bauds.Add(baudRate);
+                return true;
+            }
+
+            public bool SetDataCharacteristics(DataBits dataBits, StopBits stopBits, Parity parity) { return true; }
+
+            public bool SetFlowControl(FlowControl flowControl) { return true; }
+
+            public bool SetTimeouts(uint readTimeoutMs, uint writeTimeoutMs) { return true; }
+
+            public bool SetLatency(byte latencyMs) { return true; }
+
+            public bool SetDTR(bool state) { return true; }
+
+            public bool SetRTS(bool state) { return true; }
+
+            public bool SetBreak(bool state) { return true; }
+
+            public bool SetBitMode(byte pinMask, BitMode mode) { return true; }
+
+            public bool GetBitMode(out byte pinState)
+            {
+                pinState = 0;
+                return true;
+            }
+
+            public bool Read(byte[] buffer, uint bytesToRead, ref uint bytesRead, uint timeoutMs)
+            {
+                bytesRead = 0;
+                if (echoPending)
+                {
+                    if (echoSkips > 0)
+                    {
+                        echoSkips--;
+                        return true;
+                    }
+
+                    buffer[0] = echo;
+                    bytesRead = 1;
+                    echoPending = false;
+                    return true;
+                }
+
+                if (index >= ecu.Length)
+                {
+                    return true;
+                }
+
+                if (!gapArmed)
+                {
+                    gap = Stopwatch.StartNew();
+                    gapArmed = true;
+                }
+
+                int wait = (index < gapMs.Length) ? gapMs[index] : 0;
+                if (gap.ElapsedMilliseconds < wait)
+                {
+                    return true;
+                }
+
+                buffer[0] = ecu[index++];
+                bytesRead = 1;
+                gapArmed = false;
+                return true;
+            }
+
+            public bool Write(byte[] buffer, int bufferLength, ref uint bytesWritten, uint timeoutMs)
+            {
+                bytesWritten = (uint)bufferLength;
+                for (int i = 0; i < bufferLength; i++)
+                {
+                    Written.Add(buffer[i]);
+                    echo = buffer[i];
+                    echoPending = true;
+                }
+
+                return true;
+            }
+
+            public bool GetRxBytesAvailable(ref uint bytesAvailable, uint maxAttempts)
+            {
+                bytesAvailable = 0;
+                return true;
+            }
+
+            public bool GetTxBytesWaiting(ref uint bytesWaiting)
+            {
+                bytesWaiting = 0;
+                return true;
+            }
+
+            public bool WaitForTransmitDrain(uint timeoutMs) { return true; }
         }
     }
 }
