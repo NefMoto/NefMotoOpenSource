@@ -56,8 +56,13 @@ namespace Communication
 
         public string DisplayLine()
         {
-            string line = "DTC: " + Code + " Status: 0x" + Status.ToString("X2") + " " + NameOf(DTC);
-            return StatusText.Length == 0 ? line : line + " (" + StatusText + ")";
+            string status = "Status: 0x" + Status.ToString("X2");
+            if (StatusText.Length > 0)
+            {
+                status += " " + StatusText;
+            }
+
+            return "DTC: " + Code + " " + NameOf(DTC) + "\n     " + status;
         }
 
         public string StatusText

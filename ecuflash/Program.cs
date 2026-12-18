@@ -835,7 +835,10 @@ namespace Ecuflash
 
             foreach (string line in lines)
             {
-                Result("  " + line);
+                foreach (string row in line.Split('\n'))
+                {
+                    Result("  " + row);
+                }
             }
 
             return 0;

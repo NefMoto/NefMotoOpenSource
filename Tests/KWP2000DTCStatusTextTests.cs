@@ -103,7 +103,7 @@ namespace NefMotoOpenSource.Tests
             var info = new KWP2000DTCInfo { DTC = 50197, Status = 104 };
 
             Assert.Equal(
-                "DTC: U0415 Status: 0x68 Invalid Data Received from Anti-Lock Brake System (ABS) Control Module (inhibited, stored, validated now)",
+                "DTC: U0415 Invalid Data Received from Anti-Lock Brake System (ABS) Control Module\n     Status: 0x68 inhibited, stored, validated now",
                 info.DisplayLine());
         }
     }
