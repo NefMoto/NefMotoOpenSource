@@ -1,12 +1,12 @@
 # ME7 EEPROM page checksum
 
-Developer notes for the 512-byte map on ME7.1, ME7.5, and ME7.1.1. The user-facing screens are in [Bootmode](user-guide/bootmode.md).
+These notes cover the 512-byte map on ME7.1, ME7.5, and ME7.1.1. The user-facing screens are in [EEPROM](user-guide/eeprom.md).
 
 `95040` in this tree means that map, including when the bytes are the first half of a `95P08` or a `95160`. The class names (`Me7Eeprom95040Checksum`, `Me7Eeprom95040Fields`, `Me7Eeprom95040Immo`) follow the map, not the chip.
 
 ## The sum
 
-Thirty-two pages, 16 bytes each. The stored word is bytes 14-15, little-endian.
+The map is thirty-two pages of 16 bytes each. The stored word is bytes 14-15, little-endian.
 
 - Add bytes 0-13 and the page index.
 - Subtract 1 when descriptor bit 6 is set. That is the only descriptor bit that changes the sum.

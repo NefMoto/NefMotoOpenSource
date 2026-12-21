@@ -1,6 +1,6 @@
 # Status message sinks
 
-Local developer note for `StatusMessageType` and where each value goes.
+Developer note for `StatusMessageType` and where each value goes in the GUI, the log file, and `ecuflash`.
 
 ## Types
 

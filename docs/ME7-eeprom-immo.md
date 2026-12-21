@@ -1,6 +1,6 @@
 # ME7 EEPROM immobilizer
 
-Developer notes for the status pair on ME7.1 and ME7.5. The button is in [Bootmode](user-guide/bootmode.md). Page sums are in [ME7 EEPROM page checksum](ME7-eeprom-checksum.md).
+These notes cover the immobilizer status pair on ME7.1 and ME7.5. The button that edits it is in [EEPROM](user-guide/eeprom.md). Page sums are in [ME7 EEPROM page checksum](ME7-eeprom-checksum.md).
 
 ME7.1 and ME7.5 keep one immobilizer status word. The firmware loads chip byte `0x012` when flag bits `0x98` are clear on that page. If those bits are also clear on the next page, it replaces the word with chip byte `0x022`. With both flags clear, the word in use is `0x022`. The checksum for page 1 covers `0x012`, and the checksum for page 2 covers `0x022`. Page 0, at `0x002`, stays out of that load.
 

@@ -7,7 +7,8 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 - [Docs index](docs/index.md)
 - [Getting started](docs/user-guide/getting-started.md) — install, cable, first connect
 - [Flashing](docs/user-guide/flashing.md) — KWP read/write, layouts, command line
-- [Bootmode](docs/user-guide/bootmode.md) — bootstrap, EEPROM, immo off
+- [EEPROM](docs/user-guide/eeprom.md) — EEPROM tab, immo off, lockout, `P0602`
+- [Bootmode](docs/user-guide/bootmode.md) — bootstrap connect and flash
 - [Troubleshooting](docs/user-guide/troubleshooting.md)
 
 ## Features

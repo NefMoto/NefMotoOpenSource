@@ -1,29 +1,18 @@
 # P0602
 
-Also sometimes reported as `P1681`, which is the same fault. This tool reports it as `P0602`. The flag and what clears it are in [P1681 and P0602](../P1681-P0602.md).
+Also sometimes reported as `P1681`. See [P1681 and P0602](../P1681-P0602.md) for more technical detail.
 
-## The flag that raises P0602
+On KWP2000, **KWP2000 Info** → **Read EEPROM Mirror** shows the flag byte in the status line. **EEPROM** → **Read EEPROM Mirror** fills the grid, and the legend shows `P0602` **set** or **clear**. In boot mode, **EEPROM** → **Read EEPROM** does the same on the grid. `0x80` means the flag is set. `0x00` means it is clear.
 
-`P0602` is the code on the DTC list. The flag is a separate byte in the ECU's EEPROM. **Read EEPROM Mirror** shows that byte in brackets. `0x80` means the flag is set. `0x00` means it is clear.
+**Read DTCs** will show the DTC but **Clear DTCs** will **not** clear it permanently.
+Conventional DTC clear only clears the running DTC list. The flag in the EEPROM will stay set. `P0602` can return on the next key cycle unless the EEPROM itself is altered either by a properly completed flash read/write sequence or EEPROM write with the correct data. 
 
-On some ECU software, a key cycle with the flag set stores `P0602`, and a key cycle with the flag clear leaves `P0602` off the list. On other software, `P0602` stays off the list even while the flag is set.
+A **Canceled** read or write operation, or a write that stops partway can leave it set. [Flashing](flashing.md).
 
-## What sets and clears the flag
+## Direct EEPROM modification
 
-Logging in to a programming session sets the flag. A KWP flash read or write in this tool that finishes ends with the flag clear. A second **Cancel** stops at once and leaves the flag set. A write that stops partway ends with the flag set. [P1681 and P0602](../P1681-P0602.md).
+Bootmode **EEPROM** → **Clear P0602** clears the flag on the loaded image. When that flag is already clear, the button reads **Set P0602** and sets it.
 
-**Clear DTCs** checksums three sectors from the loaded file when the last DTC read contained `P0602` or `P1681` and either the flag is set or the mirror page cannot be read. If those checksums do not match, the file box and the status line name that file, and the tool reads those sectors from the ECU and checksums the bytes it read. The ECU stays in programming mode after the checksums, so turn the ignition off before clearing the DTC list. If the ECU stops answering before a checksum is returned, the file is not named and those sectors are not read. **Read DTCs** only warns.
+**Write EEPROM** actually writes the image to the EEPROM. [EEPROM](eeprom.md#immo-lockout-and-p0602).
 
-1. The last DTC read has `P0602` or `P1681`, and the flag is set or the mirror page cannot be read.
-2. **Clear DTCs** checksums three sectors from the loaded file.
-3. On a mismatch, the tool names that file, reads those sectors from the ECU, and checksums the bytes it read.
-4. Turn the ignition off. The ECU is still in programming mode.
-5. **Clear DTCs** again to clear the DTC list. `P0602` stays off the list.
-
-A tester clear by itself leaves the flag set, and `P0602` returns on the next key cycle. `ecuflash kwp dtc clear` sends only that tester clear. It does not run the checksums above. [Flashing — Command line](flashing.md#command-line).
-
-**EEPROM** → **Clear P0602** clears the flag on the loaded image. When that flag is already clear, the button reads **Set P0602** and sets it. **Write EEPROM** programs that image. That edits the chip directly. It is separate from the KWP checksum clear above. [Bootmode](bootmode.md#bootmode-eeprom).
-
-## Skipping the store in the flash file
-
-Some flash files contain one instruction that decides whether to store `P0602` from this flag. Changing that instruction keeps `P0602` off the list while the flag stays set. This tool does not apply that change. [P1681 and P0602](../P1681-P0602.md).
+This tool cannot patch the flash file to keep `P0602` off the list. [P1681 and P0602](../P1681-P0602.md). That is not the recommended solution, since the root cause is an improper read/write sequence.
