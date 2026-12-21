@@ -85,6 +85,37 @@ namespace Communication
             return eeprom;
         }
 
+        // missedWindowOffsets are offsets into the 0xC000 window. A real 24C02 can
+        // contain FF, so gaps come from unanswered blocks, not from FF bytes.
+        public static int[] EepromGapOffsets(byte[] window, IList<int> missedWindowOffsets)
+        {
+            int at = IndexOf(window, EepromMarker);
+            if ((at < 0) || (missedWindowOffsets == null) || (missedWindowOffsets.Count == 0))
+            {
+                return new int[0];
+            }
+
+            var gaps = new List<int>();
+            for (int i = 0; i < missedWindowOffsets.Count; i++)
+            {
+                int block = missedWindowOffsets[i];
+                int blockEnd = block + 0x10;
+                int imageEnd = at + EepromSize;
+                if ((blockEnd <= at) || (block >= imageEnd))
+                {
+                    continue;
+                }
+
+                int offset = Math.Max(0, block - at);
+                if ((gaps.Count == 0) || (gaps[gaps.Count - 1] != offset))
+                {
+                    gaps.Add(offset);
+                }
+            }
+
+            return gaps.ToArray();
+        }
+
         public static string Describe(byte[] eeprom)
         {
             if ((eeprom == null) || (eeprom.Length <= ImmoOffset))
@@ -420,10 +451,12 @@ namespace Communication
             : base(commInterface)
         {
             mEepromOnly = eepromOnly;
+            EepromGaps = new int[0];
         }
 
         public byte[] Calibration { get; private set; }
         public byte[] Eeprom { get; private set; }
+        public int[] EepromGaps { get; private set; }
         public Action<float> Progress { get; set; }
 
         public override bool Start()
@@ -468,6 +501,7 @@ namespace Communication
                 }
 
                 Eeprom = eeprom;
+                EepromGaps = KWP2000CommInterface.HeldKWP1281Read.EepromGaps;
                 ActionCompleted(true);
                 return;
             }
@@ -511,6 +545,11 @@ namespace Communication
             get { return mRead.Eeprom; }
         }
 
+        public int[] EepromGaps
+        {
+            get { return mRead.EepromGaps ?? new int[0]; }
+        }
+
         public override void Abort()
         {
             KWP2000CommInterface.HeldKWP1281Read.CancelKWP1281CalibrationRead();
@@ -526,6 +565,7 @@ namespace Communication
         internal KWP1281Read(KWP2000Interface host)
         {
             mHost = host;
+            EepromGaps = new int[0];
         }
 
         internal void RequestKWP1281CalibrationRead(Action<bool, byte[], byte[]> finished, Action<float> progress)
@@ -567,8 +607,12 @@ namespace Communication
             mKWP1281ReadDone = 0;
             mKWP1281ReadPercent = -1;
             mKWP1281ReadTotal = eepromOnly ? 0x1000 : KWP1281CalibrationRead.CalibrationSize;
+            mMissedWindowOffsets.Clear();
+            EepromGaps = new int[0];
             mKWP1281ReadRequested = true;
         }
+
+        internal int[] EepromGaps { get; private set; }
 
         internal void CancelKWP1281CalibrationRead()
         {
@@ -1051,6 +1095,8 @@ namespace Communication
             mHost.mKWP1281QuietBlocks = true;
             mKWP1281RecoveryWakes = 0;
             mKWP1281DeadBlocks = 0;
+            mMissedWindowOffsets.Clear();
+            EepromGaps = new int[0];
             uint savedComplementGap = mHost.KWP1281_TesterMinTimeToSendByteComplementMS;
             uint savedNextByteGap = mHost.KWP1281_TesterMinTimeToSendNextByteAfterReceivingComplementMS;
             mHost.KWP1281_TesterMinTimeToSendByteComplementMS = 0;
@@ -1072,6 +1118,7 @@ namespace Communication
                     }
 
                     eeprom = KWP1281CalibrationRead.CopyEeprom(window);
+                    EepromGaps = KWP1281CalibrationRead.EepromGapOffsets(window, mMissedWindowOffsets);
                     mHost.DisplayStatusMessage(KWP1281CalibrationRead.Describe(eeprom), StatusMessageType.USER);
                     return (eeprom != null) && !mKWP1281ReadCancel;
                 }
@@ -1101,6 +1148,7 @@ namespace Communication
 
         private int mKWP1281RecoveryWakes;
         private int mKWP1281DeadBlocks;
+        private readonly List<int> mMissedWindowOffsets = new List<int>();
 
         // A lost end byte leaves the ECU silent. Wake again and retry this address.
         // Stop when the wake itself fails, or when three addresses in a row still do not answer.
@@ -1155,6 +1203,11 @@ namespace Communication
                 else
                 {
                     mKWP1281DeadBlocks++;
+                    if (mKWP1281EepromOnly)
+                    {
+                        mMissedWindowOffsets.Add(addr - origin);
+                    }
+
                     mHost.DisplayStatusMessage("KWP1281 block 0x" + addr.ToString("X4") + " was not answered. Filling 0xFF.", StatusMessageType.USER);
                     if (mKWP1281DeadBlocks >= 3)
                     {

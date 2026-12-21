@@ -308,6 +308,19 @@ namespace NefMotoOpenSource.Tests
         }
 
         [Fact]
+        public void Eeprom_gaps_are_file_offsets_of_missed_blocks()
+        {
+            var window = new byte[0x100];
+            window[0x20] = 0x12;
+            window[0x21] = 0x68;
+            window[0x22] = 0x30;
+            window[0x23] = 0x12;
+
+            int[] gaps = KWP1281CalibrationRead.EepromGapOffsets(window, new[] { 0x00, 0x20, 0x40, 0xF0 });
+            Assert.Equal(new[] { 0x00, 0x20, 0xD0 }, gaps);
+        }
+
+        [Fact]
         public void Eeprom_summary_names_immo_software_and_part()
         {
             byte[] image = Sample24C02(KWP1281CalibrationRead.ImmoEnabled, KWP1281CalibrationRead.ImmoEnabled);

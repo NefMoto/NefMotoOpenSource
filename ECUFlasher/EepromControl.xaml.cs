@@ -375,10 +375,17 @@ namespace ECUFlasher
                     _ReadEepromCommand = CreateBootmodeEepromCommand(
                         this.OnReadEeprom,
                         "Read EEPROM",
-                        "Bootmode: read the physical EEPROM; overwrites flash driver until reloaded. KWP2000: read the 95040 through the mirror at 0x600000 and fill withheld pages from the RAM shadow. Held KWP1281: read the 24C02.");
+                        "Read the physical EEPROM. Overwrites the flash driver until reloaded.");
                     _ReadEepromCommand.CanExecuteMethod = reasons => (App?.CommInterface?.CurrentProtocol == CommunicationInterface.Protocol.KWP2000)
                         ? CanExecuteOnProtocol(reasons, CommunicationInterface.Protocol.KWP2000)
                         : CanExecuteBootmodeEepromCommand(reasons);
+                    if (App != null)
+                    {
+                        _ReadEepromCommand.AddWatchedProperty(App, "DesiredProtocol");
+                    }
+
+                    WatchReadEepromLabel();
+                    UpdateReadEepromCommandLabel();
                 }
 
                 return _ReadEepromCommand;
@@ -417,6 +424,7 @@ namespace ECUFlasher
 
         private byte[] mDisplayedImage;
         private FlashingControl mFlashing;
+        private CommunicationInterface mReadLabelInterface;
 
         // Pages of the on-screen image a KWP read could not get; they are FF, not chip data.
         private List<int> mMissingPages = new List<int>();
@@ -1823,6 +1831,8 @@ namespace ECUFlasher
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             WatchFlashImage();
+            WatchReadEepromLabel();
+            UpdateReadEepromCommandLabel();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -1831,6 +1841,82 @@ namespace ECUFlasher
             {
                 mFlashing.PropertyChanged -= OnFlashImageChanged;
                 mFlashing = null;
+            }
+
+            if (App != null)
+            {
+                App.PropertyChanged -= OnReadEepromLabelChanged;
+            }
+
+            if (mReadLabelInterface != null)
+            {
+                mReadLabelInterface.PropertyChanged -= OnReadEepromLabelChanged;
+                mReadLabelInterface = null;
+            }
+        }
+
+        private bool ReadEepromUsesMirror()
+        {
+            if ((App?.CommInterface != null) && App.CommInterface.IsConnected())
+            {
+                return App.CommInterface.CurrentProtocol == CommunicationInterface.Protocol.KWP2000;
+            }
+
+            return (App != null) && (App.DesiredProtocol == CommunicationInterface.Protocol.KWP2000);
+        }
+
+        private void UpdateReadEepromCommandLabel()
+        {
+            if (_ReadEepromCommand == null)
+            {
+                return;
+            }
+
+            if (ReadEepromUsesMirror())
+            {
+                _ReadEepromCommand.Name = "Read EEPROM Mirror";
+                _ReadEepromCommand.Description = "Read the ECU copy of the EEPROM. Unread bytes stay FF.";
+            }
+            else
+            {
+                _ReadEepromCommand.Name = "Read EEPROM";
+                _ReadEepromCommand.Description = "Read the physical EEPROM. Overwrites the flash driver until reloaded.";
+            }
+        }
+
+        private void WatchReadEepromLabel()
+        {
+            if (App == null)
+            {
+                return;
+            }
+
+            App.PropertyChanged -= OnReadEepromLabelChanged;
+            App.PropertyChanged += OnReadEepromLabelChanged;
+
+            if (mReadLabelInterface != null)
+            {
+                mReadLabelInterface.PropertyChanged -= OnReadEepromLabelChanged;
+            }
+
+            mReadLabelInterface = App.CommInterface;
+            if (mReadLabelInterface != null)
+            {
+                mReadLabelInterface.PropertyChanged += OnReadEepromLabelChanged;
+            }
+        }
+
+        private void OnReadEepromLabelChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if ((e.PropertyName == "DesiredProtocol") || (e.PropertyName == "CommInterface")
+                || (e.PropertyName == "ConnectionStatus") || (e.PropertyName == "CurrentProtocol"))
+            {
+                if (e.PropertyName == "CommInterface")
+                {
+                    WatchReadEepromLabel();
+                }
+
+                UpdateReadEepromCommandLabel();
             }
         }
 

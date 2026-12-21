@@ -1821,10 +1821,28 @@ namespace Ecuflash
             {
                 Progress(line);
             }
-            return SaveRead(
+
+            int saved = SaveRead(
                 new MemoryImage(operation.Eeprom, 0),
                 request.OutputPath!,
                 "24C02 read succeeded. 256 bytes.");
+            if ((saved == 0) && (operation.EepromGaps.Length > 0))
+            {
+                Error("24C02 read has gaps. Unanswered blocks at " + FormatEepromGaps(operation.EepromGaps) + " are FF in the file.");
+            }
+
+            return saved;
+        }
+
+        static string FormatEepromGaps(int[] gaps)
+        {
+            var text = new string[gaps.Length];
+            for (int i = 0; i < gaps.Length; i++)
+            {
+                text[i] = "0x" + gaps[i].ToString("X2");
+            }
+
+            return string.Join(", ", text);
         }
 
         static int FinishCalibrationWrite(KWP2000Interface kwp, ManualResetEvent terminated, byte[]? image, Request request)
@@ -3499,7 +3517,7 @@ namespace Ecuflash
             Command(writer, "bootmode reset", "Software reset, then close the port. The boot pin chooses what starts.");
             Command(writer, "kwp read full", "Read the layout to FILE. A held session uses kwp read cal.");
             Command(writer, "kwp read cal", "Read 49152 bytes, 0x0000-0xBFFF, to FILE. Pass --slow.");
-            Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V.");
+            Command(writer, "kwp read eeprom", "Read the 24C02, 256 bytes, to FILE. Pass --slow. Pin 43 stays off +12 V. A missed block is FF in the file.");
             Command(writer, "kwp read diff", "Read sectors that differ from BASE into OUT.");
             Command(writer, "kwp write full", "Write FILE. A 128KB or 256KB file with /1/M3.8 or /1/M5.9 in the ident fast-inits unless --slow, tries 0x11 then 0x01, sends the speed byte before the key, and erases. --baud 10400 or 9600 selects 0x14. --dry-run stops after the idents. A layout is not required. Any other file uses the ME7 writer.");
             Command(writer, "kwp write cal", "Erase and write 0x0000-0xBFFF from FILE. Pass --slow.");
@@ -3530,7 +3548,7 @@ namespace Ecuflash
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());
             writer.WriteLine("kwp read cal reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
-            writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip.");
+            writer.WriteLine("kwp read eeprom reads the 24C02, 256 bytes. It does not write the chip. A missed block is FF in the file.");
             writer.WriteLine("kwp write cal keeps the wake at 10400. With no --baud the session is 38400.");
             writer.WriteLine("--baud 10400 or 9600 stays at 10400. 38400 and above use 38400.");
             writer.WriteLine("An M3.8.x/M5.9.2 kwp write full uses that same speed byte. With no --baud the byte is 0x50 at 38400. --slow chooses slow init.");
