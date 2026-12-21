@@ -55,6 +55,21 @@ build.bat publish
 
 `make ecuflash` writes a self-contained single-file `ecuflash` plus `MemoryLayouts/` to `publish/ecuflash-<rid>/` and packs `publish/ecuflash-<version>-<rid>.tar.gz`. On Linux, MacOS, and Windows the Makefile sets `RID` from `uname` (`linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`, `win-x64`, `win-arm64`). Pass `RID=` to override, including a cross-publish. CI always passes `RID`. `build.yml` smokes `linux-x64` and `osx-arm64` on every push/PR. Release CI publishes all four Unix RIDs. [RELEASE.md](RELEASE.md)
 
+## Resource images
+
+The flasher uploads the checked-in `.bin` files under `Communication/Resources`.
+The app `make` does not assemble them. The assembler is [`c167asm.py`](../Communication/Resources/c167asm.py).
+To rebuild the images from source:
+
+```bash
+make -C Communication/Resources
+```
+
+`make test` compares each source with its `.bin`.
+
+Sources and load addresses are in
+[resource-sources.md](resource-sources.md).
+
 ## Fake update check
 
 Set `NEFMOTO_FAKE_UPDATE=1` before starting the app. Every check reports a fake newer version and does not contact GitHub. The log records that the fake was active.

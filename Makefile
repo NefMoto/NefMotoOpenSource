@@ -57,6 +57,7 @@ ecuflash/bin/Release/ecuflash.exe: $(RELEASE_DIR)/NefMotoECUFlasher.exe
 	@test -f $@ || { echo "missing $@"; exit 1; }
 
 test: build
+	@$(MAKE) -C Communication/Resources test
 	@echo "Running tests ($(CONFIG))..."
 	@dotnet test Tests/NefMotoOpenSource.Tests.csproj --configuration $(CONFIG) --no-build --verbosity normal
 
@@ -108,7 +109,7 @@ help:
 	@echo "Available targets:"
 	@echo "  make debug     - Build in Debug configuration (default)"
 	@echo "  make release   - Build in Release configuration"
-	@echo "  make test      - Build and run unit tests"
+	@echo "  make test      - Build, compare resource images, and run unit tests"
 	@echo "  make bench     - Live kwp info and dtc read on the first cable"
 	@echo "  make publish   - Framework-dependent publish folder (not MSI)"
 	@echo "  make ecuflash  - Self-contained ecuflash tar.gz (RID from uname on Linux, macOS, and Windows)"

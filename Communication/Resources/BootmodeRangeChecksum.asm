@@ -1,14 +1,14 @@
 ; Bootmode range CRC-32. Uploaded to 0xF840. Not a flash-driver function.
 ; Source for Communication/Resources/BootmodeRangeChecksum.bin.
-; Assemble with scripts/assemble-bootmode-checksum.py, which passes org 0xF840.
-; make does not assemble this. The checked-in .bin is the image the host uploads.
+; Build with make in this directory. Compare with make test.
+; The app make does not assemble this. The checked-in .bin is the image the host uploads.
 ;
 ; R9 = word count. R10 = offset. R11 = segment.
 ; R12 = CRC low 16. R13 = CRC high 16.
 ; R15 = 0, or 1 when the word count is 0.
 ; R8 and R14 are scratch. R0-R7 are not written.
-; XOR is outside c167asm.py's verified set. The script passes allow_unverified.
 
+        ORG 0F840h
         CMP R9, #0
         JMPR CC_EQ, bad
         MOV R12, #0xFFFF

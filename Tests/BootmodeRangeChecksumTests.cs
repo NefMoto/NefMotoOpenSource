@@ -49,9 +49,9 @@ namespace NefMotoOpenSource.Tests
         [Fact]
         public void Image_fits_under_the_monitor_and_starts_with_the_length_check()
         {
-            Assert.Equal(144, BootmodeRangeChecksum.Image.Length);
+            Assert.Equal(132, BootmodeRangeChecksum.Image.Length);
             Assert.True(BootmodeRangeChecksum.LoadAddress + (uint)BootmodeRangeChecksum.Image.Length <= 0xFA60);
-            Assert.Equal(new byte[] { 0x46, 0xF9, 0x00, 0x00 }, BootmodeRangeChecksum.Image.AsSpan(0, 4).ToArray());
+            Assert.Equal(new byte[] { 0x48, 0x90 }, BootmodeRangeChecksum.Image.AsSpan(0, 2).ToArray());
         }
     }
 }

@@ -23,6 +23,7 @@ Project overview, features, and requirements: [README.md](../README.md).
 - [ME7-eeprom-immo.md](ME7-eeprom-immo.md) — ME7.1, ME7.5, and ME7.1.1 immobilizer bytes. The flag picks `0x012` or `0x022`, and the firmware compares that byte with `0x02`.
 - [P1681-P0602.md](P1681-P0602.md) — `P0602` / `P1681`: the EEPROM flag, what clears it, and the one-byte edit
 - [BUILDING.md](BUILDING.md) — build from source
+- [resource-sources.md](resource-sources.md) — `Communication/Resources` assembly sources and the resource Makefile
 - [RELEASE.md](RELEASE.md) — how releases are tagged and published
 
 ## Links
