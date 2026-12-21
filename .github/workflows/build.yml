@@ -87,3 +87,9 @@ jobs:
       env:
         RID: ${{ matrix.rid }}
       run: make ecuflash
+
+    - name: Run ecuflash
+      if: matrix.rid == 'linux-x64'
+      run: |
+        ./publish/ecuflash-linux-x64/ecuflash --version
+        ./publish/ecuflash-linux-x64/ecuflash layouts

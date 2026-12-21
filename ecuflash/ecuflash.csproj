@@ -4,6 +4,7 @@
     <AssemblyName>ecuflash</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <FullVersion Condition="'$(FullVersion)' == ''">$(FULL_VERSION)</FullVersion>
     <FullVersion Condition="'$(FullVersion)' == ''">0.0.0.0</FullVersion>

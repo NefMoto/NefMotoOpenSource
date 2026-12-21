@@ -17,16 +17,31 @@ RELEASE_DIR := ECUFlasher/bin/msil/Release
 
 INSTALLER := Installer/bin/Release/NefMotoECUFlasher-$(FULL_VERSION).msi
 PUBLISH_DIR := publish/NefMotoECUFlasher
-# Host RID when RID is unset. Linux and macOS only; anything else stays empty.
+# Host RID when RID is unset. Cygwin/MSYS/Git Bash uname -s includes a version suffix.
+uname_s := $(shell uname -s)
+uname_m := $(shell uname -m)
 rid_Linux_x86_64 := linux-x64
 rid_Linux_amd64 := linux-x64
 rid_Linux_aarch64 := linux-arm64
 rid_Linux_arm64 := linux-arm64
 rid_Darwin_x86_64 := osx-x64
 rid_Darwin_arm64 := osx-arm64
-RID ?= $(rid_$(shell uname -s)_$(shell uname -m))
+rid_win_x86_64 := win-x64
+rid_win_amd64 := win-x64
+rid_win_aarch64 := win-arm64
+rid_win_arm64 := win-arm64
+ifneq ($(filter CYGWIN% MSYS% MINGW%,$(uname_s)),)
+host_os := win
+else
+host_os := $(uname_s)
+endif
+RID ?= $(rid_$(host_os)_$(uname_m))
 ECUFLASH_PUBLISH_DIR := publish/ecuflash-$(RID)
 ECUFLASH_TARBALL := publish/ecuflash-$(FULL_VERSION)-$(RID).tar.gz
+ECUFLASH_BIN := ecuflash
+ifneq ($(filter win-%,$(RID)),)
+ECUFLASH_BIN := ecuflash.exe
+endif
 
 .PHONY: all debug release test clean installer publish ecuflash help force
 
@@ -65,7 +80,7 @@ publish:
 
 # Self-contained single-file ecuflash for one RID. Writes publish/ecuflash-$(RID)/ and publish/ecuflash-$(FULL_VERSION)-$(RID).tar.gz.
 ecuflash:
-	@test -n "$(RID)" || { echo "error: set RID (linux-x64, linux-arm64, osx-x64, osx-arm64)"; exit 1; }
+	@test -n "$(RID)" || { echo "error: set RID (linux-x64, linux-arm64, osx-x64, osx-arm64, win-x64, win-arm64)"; exit 1; }
 	@echo "Publishing ecuflash $(RID) to $(ECUFLASH_PUBLISH_DIR) ($(FULL_VERSION))..."
 	@rm -rf "$(ECUFLASH_PUBLISH_DIR)"
 	@FULL_VERSION=$(FULL_VERSION) dotnet publish ecuflash/ecuflash.csproj \
@@ -73,7 +88,7 @@ ecuflash:
 		-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
 		-p:DebugType=None -p:DebugSymbols=false \
 		-o $(ECUFLASH_PUBLISH_DIR) --verbosity minimal
-	@test -f "$(ECUFLASH_PUBLISH_DIR)/ecuflash" || { echo "error: ecuflash missing from $(ECUFLASH_PUBLISH_DIR)"; exit 1; }
+	@test -f "$(ECUFLASH_PUBLISH_DIR)/$(ECUFLASH_BIN)" || { echo "error: $(ECUFLASH_BIN) missing from $(ECUFLASH_PUBLISH_DIR)"; exit 1; }
 	@test -d "$(ECUFLASH_PUBLISH_DIR)/MemoryLayouts" || { echo "error: MemoryLayouts missing from $(ECUFLASH_PUBLISH_DIR)"; exit 1; }
 	@ls "$(ECUFLASH_PUBLISH_DIR)/MemoryLayouts"/*.MemoryLayout.xml >/dev/null
 	@tar -czf "$(ECUFLASH_TARBALL)" -C publish "ecuflash-$(RID)"
@@ -83,7 +98,7 @@ clean:
 	@echo "Cleaning build artifacts..."
 	@find . -type d \( -name "bin" -o -name "obj" \) -exec rm -rf {} + 2>/dev/null || true
 	@rm -rf publish
-	@rm -f ecuflash-*-linux-*.tar.gz ecuflash-*-osx-*.tar.gz
+	@rm -f ecuflash-*-linux-*.tar.gz ecuflash-*-osx-*.tar.gz ecuflash-*-win-*.tar.gz
 
 help:
 	@echo "Available targets:"
@@ -91,7 +106,7 @@ help:
 	@echo "  make release   - Build in Release configuration"
 	@echo "  make test      - Build and run unit tests"
 	@echo "  make publish   - Framework-dependent publish folder (not MSI)"
-	@echo "  make ecuflash  - Self-contained ecuflash tar.gz (RID from uname on Linux and macOS)"
+	@echo "  make ecuflash  - Self-contained ecuflash tar.gz (RID from uname on Linux, macOS, and Windows)"
 	@echo "  make ecuflash RID=linux-x64 - Same, with an explicit RID"
 	@echo "  make installer - Build the MSI installer"
 	@echo "  make clean     - Remove all build artifacts"
