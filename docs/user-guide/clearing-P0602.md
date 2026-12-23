@@ -2,6 +2,13 @@
 
 Also sometimes reported as `P1681`. See [P1681 and P0602](../P1681-P0602.md) for more technical detail.
 
+## Quick start
+
+- Connect with KWP2000. **Read DTCs**, then **Clear DTCs**.
+- If the clear dialog asks **Read checksum data from a flash file?**, **Yes** uses a flash file and opens the file dialog if none is loaded. **No** reads those blocks from the ECU. Disconnect, turn the engine off, reconnect, and **Clear DTCs** again.
+- If that dialog does not appear, **Diff Read Flash**. That needs a flash file and layout. [Flashing](flashing.md).
+- If Diff Read fails, use bootmode and **Clear P0602**. [EEPROM](eeprom.md#immo-lockout-and-p0602), [Bootmode](bootmode.md).
+
 ## Connecting with KWP2000 to clear
 
 - **KWP2000 Info** → **Read EEPROM Mirror** shows the flag byte in the status line.
@@ -15,7 +22,7 @@ Also sometimes reported as `P1681`. See [P1681 and P0602](../P1681-P0602.md) for
 
 **Read DTCs** will show the DTC. **Clear DTCs** clears the running DTC list. The flag in the EEPROM stays set, so `P0602` returns on the next key cycle unless the EEPROM itself is altered by a properly completed flash read/write sequence or an EEPROM write with the correct data.
 
-If the last **Read DTCs** showed `P0602` or `P1681`, **Clear DTCs** may ask whether to checksum the loaded flash file. Load that file and the matching layout first. **OK** runs the checksum. **Cancel** clears the DTC list. After the checksums, turn the ignition off, reconnect, and **Clear DTCs** again to clear the list. [P1681 and P0602](../P1681-P0602.md).
+If the last **Read DTCs** showed `P0602` or `P1681`, **Clear DTCs** may ask **Read checksum data from a flash file?** **Yes** uses a file and opens the file dialog if none is loaded. **No** reads the ECU. **Cancel** clears the DTC list. After the checksums, disconnect, turn the engine off, reconnect, and **Clear DTCs** again to clear the list. If the ECU refuses the upload, a matching flash file and layout can supply the checksum. If the ECU refuses the checksum, a file cannot clear the flag. [P1681 and P0602](../P1681-P0602.md).
 
 `ecuflash kwp dtc clear` **only** clears the DTC list and does not offer that checksum.
 

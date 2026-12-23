@@ -1028,6 +1028,8 @@ namespace Communication
 
         public bool ReportedMismatch { get; private set; }
 
+        public bool RoutineUnavailable { get; private set; }
+
         protected override CommunicationAction NextAction()
         {
             var nextAction = base.NextAction();
@@ -1054,6 +1056,7 @@ namespace Communication
             CommInterface.DisplayStatusMessage("Checksum " + RangeText(block.StartAddress, block.Size) + (matched ? " matched." : success ? " reported a mismatch." : " failed."), StatusMessageType.USER);
             if (!success)
             {
+                RoutineUnavailable = mChecksum.RoutineUnavailable;
                 OperationCompleted(false);
                 return;
             }
@@ -1090,6 +1093,7 @@ namespace Communication
 
     /// <summary>
     /// Uploads the given blocks into their existing buffers. No layout probe and no checksum.
+    /// Development session first, then programming if that upload is refused.
     /// </summary>
     public class ReadFlashBlocksOperation : KWP2000Operation
     {
@@ -1103,11 +1107,37 @@ namespace Communication
         public ReadFlashBlocksOperation(KWP2000Interface commInterface, IEnumerable<uint> baudRates, SecurityAccessAction.SecurityAccessSettings securitySettings, IList<MemoryImage> blocks)
             : base(commInterface)
         {
-            EnableProgrammingSession(baudRates, securitySettings);
+            EnableFlashUploadSession(baudRates, securitySettings);
 
             mBlocks = new List<MemoryImage>(blocks);
             mStep = Step.Upload;
             mMaxBlockSize = TransferDataAction.DEFAULT_MAX_BLOCK_SIZE;
+        }
+
+        public bool UploadRefused { get; private set; }
+
+        private static ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result UploadResultFromNrc(byte nrc)
+        {
+            switch ((KWP2000ResponseCode)nrc)
+            {
+                case KWP2000ResponseCode.ServiceNotSupported:
+                case KWP2000ResponseCode.NoProgram:
+                {
+                    return ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.RequestUploadNotSupported;
+                }
+                case KWP2000ResponseCode.SecurityAccessDenied_SecurityAccessRequested:
+                {
+                    return ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.SecurityAccessNotGranted;
+                }
+                case KWP2000ResponseCode.GeneralReject:
+                {
+                    return ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.RequestUploadRejected;
+                }
+                default:
+                {
+                    return ValidateStartAndEndAddressesWithRequestUploadDownloadAction.Result.ValidationDidNotComplete;
+                }
+            }
         }
 
         protected override CommunicationAction NextAction()
@@ -1146,6 +1176,23 @@ namespace Communication
 
             if (!success)
             {
+                var upload = action as RequestUploadFromECUAction;
+                if ((mStep == Step.Upload) && (upload != null) && action.CompletedWithoutCommunicationError)
+                {
+                    var result = UploadResultFromNrc(upload.FailureResponseCode);
+                    if (FallBackToProgrammingSessionForUpload(result))
+                    {
+                        if (!StartNextAction() || (CurrentAction == null))
+                        {
+                            OperationCompleted(false);
+                        }
+
+                        return;
+                    }
+
+                    UploadRefused = true;
+                }
+
                 OperationCompleted(false);
                 return;
             }

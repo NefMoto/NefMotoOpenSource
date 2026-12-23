@@ -3031,6 +3031,7 @@ namespace Communication
             mOperationType = (byte)KWP2000ServiceID.NegativeResponse;
 
             WasFailureCausedByPreviousIncompleteDownload = false;
+            FailureResponseCode = 0;
         }
 
         protected void SetOperationToDownload()
@@ -3046,6 +3047,7 @@ namespace Communication
         public override bool Start()
         {
             WasFailureCausedByPreviousIncompleteDownload = false;
+            FailureResponseCode = 0;
 
             bool started = false;
 
@@ -3127,6 +3129,7 @@ namespace Communication
                     {
                         if(message.DataLength >= 2)
                         {
+                            FailureResponseCode = message.mData[1];
                             if((message.mData[1] == (byte)KWP2000ResponseCode.ServiceNotSupported) || (message.mData[1] == (byte)KWP2000ResponseCode.NoProgram))
                             {
                                 if (mOperationType == (byte)KWP2000ServiceID.RequestDownload)
@@ -3221,6 +3224,8 @@ namespace Communication
         }
 
         public bool WasFailureCausedByPreviousIncompleteDownload { get; private set; }
+
+        public byte FailureResponseCode { get; private set; }
 
         public byte GetMaxBlockSize()
         {

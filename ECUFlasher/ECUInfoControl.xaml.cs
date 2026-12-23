@@ -893,25 +893,29 @@ namespace ECUFlasher
         private void OfferProgrammingFlagClear(string notice)
         {
             string offer = notice
-                + "\n\nIf the file does not match, those sectors are read from the ECU and checksummed again."
-                + "\n\nTry to clear the DTC source by checksumming " + FlashingControl.ProgrammingFlagClearBlockList + " from the loaded flash file?"
-                + "\n\nOK checksums those blocks. Cancel clears DTCs only."
+                + "\n\nRead checksum data from a flash file?"
+                + "\n\nYes: use a flash file."
+                + "\nNo: read " + FlashingControl.ProgrammingFlagClearBlockList + " from the ECU."
+                + "\nCancel: clear DTCs only."
                 ;
-            if (App.DisplayUserPrompt("Clear DTC source", offer, UserPromptType.OK_CANCEL) == UserPromptResult.OK)
+            UserPromptResult choice = App.DisplayUserPrompt("Clear DTC source", offer, UserPromptType.YES_NO_CANCEL);
+            if ((choice == UserPromptResult.YES) || (choice == UserPromptResult.NO))
             {
                 var flashing = FindFlashingControl();
-                if ((flashing != null) && flashing.TryStartProgrammingFlagClear(checksumsMatched =>
+                if (flashing == null)
+                {
+                    App.DisplayStatusMessage("Could not start the programming-fault clear.", StatusMessageType.USER);
+                }
+                else if (flashing.TryStartProgrammingFlagClear(checksumsMatched =>
                 {
                     if (checksumsMatched)
                     {
-                        App.DisplayStatusMessage("The ECU is still in programming mode, so the DTC list was not cleared. Turn the ignition off, reconnect, and clear DTCs.", StatusMessageType.USER);
+                        App.DisplayStatusMessage("The ECU is still in programming mode, so the DTC list was not cleared. Disconnect, turn the engine off, reconnect, and clear DTCs.", StatusMessageType.USER);
                     }
-                }))
+                }, choice == UserPromptResult.YES))
                 {
                     return;
                 }
-
-                App.DisplayStatusMessage("Could not start the programming-fault clear.", StatusMessageType.USER);
             }
 
             StartTesterClear(false);

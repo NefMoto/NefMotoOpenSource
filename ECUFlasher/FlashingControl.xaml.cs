@@ -1890,14 +1890,12 @@ namespace ECUFlasher
                 {
                     var command = new ReactiveCommand(this.OnChecksumRestOfFirst64K);
                     command.Name = "Checksum 8K+8K+32K";
-                    command.Description = "Checksum " + ProgrammingFlagClearBlockList + " from the loaded file. A mismatch reads those sectors from the ECU and checksums them again.";
+                    command.Description = "Checksum " + ProgrammingFlagClearBlockList + " from the loaded flash file, or read those blocks from the ECU.";
 
                     if (App != null)
                     {
                         command.WatchConnection(App);
                         command.AddWatchedProperty(App, "OperationInProgress");
-                        command.AddWatchedProperty(this, "IsFlashFileOK");
-                        command.AddWatchedProperty(this, "IsMemoryLayoutOK");
                     }
 
                     command.CanExecuteMethod = CanExecuteChecksumRestOfFirst64KCommand;
@@ -1909,6 +1907,7 @@ namespace ECUFlasher
         }
         private ReactiveCommand _ChecksumRestOfFirst64KCommand;
 
+        private const string ProgrammingFlagClearReadStatus = "Reading 0x804000-0x80FFFF as 8KB, 8KB, and 32KB.";
         private const string ProgrammingFlagClearStatus = "Checksumming 0x804000-0x80FFFF as 8KB, 8KB, and 32KB.";
 #if DEBUG
         private void AddDebugFlashButtons()
@@ -1931,26 +1930,54 @@ namespace ECUFlasher
 
         private void OnChecksumRestOfFirst64K()
         {
-            TryStartProgrammingFlagClear(null, true);
-        }
-
-        internal bool TryStartProgrammingFlagClear(Action<bool> afterComplete, bool confirm = false)
-        {
-            List<MemoryImage> blocks;
-            if (!TryGetProgrammingFlagClearBlocks(out blocks))
+            string prompt = "Checksum 3 blocks:\n" + ProgrammingFlagClearBlockList + ".\n\n"
+                + "0x800000-0x803FFF is not checksummed.\nNo block from 0x810000 on is checksummed.\n\n"
+                + "Read checksum data from a flash file?\n\n"
+                + "Yes: use a flash file.\n"
+                + "No: read the blocks from the ECU.\n"
+                + "Cancel: do nothing.";
+            UserPromptResult choice = App.DisplayUserPrompt("Checksum 8K+8K+32K", prompt, UserPromptType.YES_NO_CANCEL);
+            if ((choice != UserPromptResult.YES) && (choice != UserPromptResult.NO))
             {
-                return false;
+                return;
             }
 
-            if (confirm)
+            TryStartProgrammingFlagClear(null, choice == UserPromptResult.YES);
+        }
+
+        internal bool TryStartProgrammingFlagClear(Action<bool> afterComplete, bool useFile)
+        {
+            List<MemoryImage> blocks;
+            if (useFile)
             {
-                string prompt = "Checksum 3 blocks from the loaded flash file:\n" + ProgrammingFlagClearBlockList + ".\n\n"
-                    + "0x800000-0x803FFF is not checksummed.\nNo block from 0x810000 on is checksummed.\n\n"
-                    + "If they do not match, those sectors are read from the ECU and checksummed again.\n\nContinue?";
-                if (App.DisplayUserPrompt("Checksum 8K+8K+32K", prompt, UserPromptType.OK_CANCEL) != UserPromptResult.OK)
+                if ((FlashMemoryImage == null) || (FlashMemoryImage.RawData == null))
                 {
+                    if (!TryChooseFlashFile())
+                    {
+                        return false;
+                    }
+                }
+
+                if (!IsFlashFileOK)
+                {
+                    App.DisplayStatusMessage(this["FileNameToFlash"] ?? "Specified flash file is not correct.", StatusMessageType.USER);
                     return false;
                 }
+
+                if (!TryGetProgrammingFlagClearFileBlocks(out blocks))
+                {
+                    App.DisplayStatusMessage("Pick the matching bottom-boot layout on the Flashing tab.", StatusMessageType.USER);
+                    return false;
+                }
+            }
+            else
+            {
+                blocks = new List<MemoryImage>
+                {
+                    new MemoryImage(0x2000, 0x804000),
+                    new MemoryImage(0x2000, 0x806000),
+                    new MemoryImage(0x8000, 0x808000)
+                };
             }
 
             var kwpViewModel = App.CommInterfaceViewModel as KWP2000Interface_ViewModel;
@@ -1960,10 +1987,19 @@ namespace ECUFlasher
                 return false;
             }
 
-            mProgrammingFlagClearReadRetry = false;
+            mProgrammingFlagClearFileFallback = false;
             mProgrammingFlagClearBlocks = blocks;
             mAfterProgrammingFlagClear = afterComplete;
-            StartProgrammingFlagChecksum(kwpViewModel, ProgrammingFlagClearStatus);
+            if (useFile)
+            {
+                string loadedFile = String.IsNullOrEmpty(FileNameToFlash) ? "the loaded flash file" : FileNameToFlash;
+                StartProgrammingFlagChecksum(kwpViewModel, "Checksumming " + loadedFile + ".");
+            }
+            else
+            {
+                StartProgrammingFlagRead(kwpViewModel);
+            }
+
             return true;
         }
 
@@ -1976,13 +2012,12 @@ namespace ECUFlasher
             return security;
         }
 
-        private bool TryGetProgrammingFlagClearBlocks(out List<MemoryImage> blocks)
+        private bool TryGetProgrammingFlagClearFileBlocks(out List<MemoryImage> blocks)
         {
             blocks = null;
 
             if (!IsBottomBootFirstBlock() || FlashMemoryImage == null || FlashMemoryImage.RawData == null)
             {
-                App.DisplayStatusMessage("Load the bottom-boot layout and the matching flash file first.", StatusMessageType.USER);
                 return false;
             }
 
@@ -1992,7 +2027,6 @@ namespace ECUFlasher
                 || sectorImages[2].StartAddress != 0x806000 || sectorImages[2].Size != 0x2000
                 || sectorImages[3].StartAddress != 0x808000 || sectorImages[3].Size != 0x8000)
             {
-                App.DisplayStatusMessage("The loaded layout does not have the 8KB, 8KB, and 32KB blocks after 0x803FFF.", StatusMessageType.USER);
                 return false;
             }
 
@@ -2002,47 +2036,18 @@ namespace ECUFlasher
 
         private Action<bool> mAfterProgrammingFlagClear;
         private List<MemoryImage> mProgrammingFlagClearBlocks;
-        private bool mProgrammingFlagClearReadRetry;
+        private bool mProgrammingFlagClearFileFallback;
+
+        private void StartProgrammingFlagRead(KWP2000Interface_ViewModel kwpViewModel)
+        {
+            var read = new ReadFlashBlocksOperation(kwpViewModel.KWP2000CommInterface, kwpViewModel.DesiredBaudRates, GetSecuritySettings(kwpViewModel), mProgrammingFlagClearBlocks);
+            StartFlashOperation(read, this.ProgrammingFlagClearReadCompleted, ProgrammingFlagClearReadStatus);
+        }
 
         private void StartProgrammingFlagChecksum(KWP2000Interface_ViewModel kwpViewModel, string status)
         {
             var operation = new ChecksumFlashBlocksOperation(kwpViewModel.KWP2000CommInterface, kwpViewModel.DesiredBaudRates, GetSecuritySettings(kwpViewModel), mProgrammingFlagClearBlocks);
             StartFlashOperation(operation, this.ChecksumRestOfFirst64KCompleted, status);
-        }
-
-        private void ChecksumRestOfFirst64KCompleted(Operation operation, bool success)
-        {
-            Dispatcher.Invoke((Action)(() =>
-            {
-                operation.CompletedOperationEvent -= this.ChecksumRestOfFirst64KCompleted;
-
-                if (success)
-                {
-                    FinishProgrammingFlagClear(true, "The 8KB, 8KB, and 32KB checksums matched.");
-                    return;
-                }
-
-                var checksum = operation as ChecksumFlashBlocksOperation;
-                var kwpViewModel = App.CommInterfaceViewModel as KWP2000Interface_ViewModel;
-                if ((checksum != null) && checksum.ReportedMismatch && !mProgrammingFlagClearReadRetry && (mProgrammingFlagClearBlocks != null) && (kwpViewModel != null))
-                {
-                    mProgrammingFlagClearReadRetry = true;
-                    string loadedFile = String.IsNullOrEmpty(FileNameToFlash) ? "The loaded flash file" : FileNameToFlash;
-                    this["FileNameToFlash"] = loadedFile + " does not have the correct checksums for sectors 1, 2, and 3.";
-                    App.DisplayStatusMessage(loadedFile + " does not have the correct checksums. Reading those sectors from the ECU.", StatusMessageType.USER);
-                    var read = new ReadFlashBlocksOperation(kwpViewModel.KWP2000CommInterface, kwpViewModel.DesiredBaudRates, GetSecuritySettings(kwpViewModel), mProgrammingFlagClearBlocks);
-                    StartFlashOperation(read, this.ProgrammingFlagClearReadCompleted, "Reading sectors 1, 2, and 3 from the ECU.");
-                    return;
-                }
-
-                if ((checksum == null) || !checksum.ReportedMismatch)
-                {
-                    FinishProgrammingFlagClear(false, "The ECU stopped answering before the checksums. The loaded file was not compared.");
-                    return;
-                }
-
-                FinishProgrammingFlagClear(false, "The 8KB, 8KB, and 32KB checksums did not all match.");
-            }));
         }
 
         private void ProgrammingFlagClearReadCompleted(Operation operation, bool success)
@@ -2058,7 +2063,54 @@ namespace ECUFlasher
                     return;
                 }
 
+                var read = operation as ReadFlashBlocksOperation;
+                List<MemoryImage> fileBlocks;
+                if ((read != null) && read.UploadRefused && !mProgrammingFlagClearFileFallback && TryGetProgrammingFlagClearFileBlocks(out fileBlocks) && (kwpViewModel != null))
+                {
+                    mProgrammingFlagClearFileFallback = true;
+                    mProgrammingFlagClearBlocks = fileBlocks;
+                    string loadedFile = String.IsNullOrEmpty(FileNameToFlash) ? "the loaded flash file" : FileNameToFlash;
+                    App.DisplayStatusMessage("The ECU refused the upload. Checksumming " + loadedFile + ".", StatusMessageType.USER);
+                    StartProgrammingFlagChecksum(kwpViewModel, ProgrammingFlagClearStatus);
+                    return;
+                }
+
+                if ((read != null) && read.UploadRefused)
+                {
+                    FinishProgrammingFlagClear(false, "The ECU refused the upload. Load a matching flash file, or use Diff Read, or bootmode.");
+                    return;
+                }
+
                 FinishProgrammingFlagClear(false, "Could not read sectors 1, 2, and 3 from the ECU.");
+            }));
+        }
+
+        private void ChecksumRestOfFirst64KCompleted(Operation operation, bool success)
+        {
+            Dispatcher.Invoke((Action)(() =>
+            {
+                operation.CompletedOperationEvent -= this.ChecksumRestOfFirst64KCompleted;
+
+                if (success)
+                {
+                    FinishProgrammingFlagClear(true, "The 8KB, 8KB, and 32KB checksums matched.");
+                    return;
+                }
+
+                var checksum = operation as ChecksumFlashBlocksOperation;
+                if ((checksum != null) && checksum.RoutineUnavailable)
+                {
+                    FinishProgrammingFlagClear(false, "The ECU refused the checksum. A flash file cannot clear this. Use Diff Read, or bootmode.");
+                    return;
+                }
+
+                if ((checksum != null) && checksum.ReportedMismatch)
+                {
+                    FinishProgrammingFlagClear(false, "The 8KB, 8KB, and 32KB checksums did not all match.");
+                    return;
+                }
+
+                FinishProgrammingFlagClear(false, "The ECU stopped answering before the checksums.");
             }));
         }
 
@@ -2068,7 +2120,7 @@ namespace ECUFlasher
 
             Action<bool> after = mAfterProgrammingFlagClear;
             mAfterProgrammingFlagClear = null;
-            mProgrammingFlagClearReadRetry = false;
+            mProgrammingFlagClearFileFallback = false;
 
             App.DisplayStatusMessage(message + (success && (after == null) ? " Key-cycle before reading DTCs again." : ""), StatusMessageType.USER);
             after?.Invoke(success);
@@ -2099,24 +2151,6 @@ namespace ECUFlasher
             if (App.OperationInProgress)
             {
                 reasonsDisabled.Add("Another operation is in progress");
-                result = false;
-            }
-
-            if (!IsMemoryLayoutOK)
-            {
-                reasonsDisabled.Add("Specified memory layout is not correct");
-                result = false;
-            }
-
-            if (!IsFlashFileOK)
-            {
-                reasonsDisabled.Add("Specified flash file is not correct");
-                result = false;
-            }
-
-            if (!IsBottomBootFirstBlock())
-            {
-                reasonsDisabled.Add("First sector must be 16KB at 0x800000");
                 result = false;
             }
 
