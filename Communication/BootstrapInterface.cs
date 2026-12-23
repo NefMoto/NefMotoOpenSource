@@ -505,6 +505,11 @@ namespace Communication
                         // SetBitMode is FTDI-specific (bit-bang mode), optional for other devices like CH340
                         mCommunicationDevice.SetBitMode(0xFF, BitMode.Reset); // Don't fail if not supported
                         setupSuccess &= mCommunicationDevice.SetBaudRate(baudRate);
+                        if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                        {
+                            setupSuccess &= openPort.EnableTransmitEcho();
+                        }
+
                         setupSuccess &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
 
                         if (setupSuccess)
@@ -607,10 +612,6 @@ namespace Communication
                         Array.Copy(chunk, 0, echoData, (int)numEchoBytesRead, (int)chunkRead);
                         numEchoBytesRead += chunkRead;
                     }
-                    else
-                    {
-                        Thread.Sleep(5);
-                    }
                 }
                 bool readOk = numEchoBytesRead > 0;
                 if (readOk && (numEchoBytesRead == data.Length))
@@ -682,10 +683,6 @@ namespace Communication
                 {
                     Array.Copy(chunk, 0, data, (int)numBytesRead, (int)chunkRead);
                     numBytesRead += chunkRead;
-                }
-                else
-                {
-                    Thread.Sleep(5);
                 }
             }
 

@@ -14,6 +14,7 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 - Windows: FTDI needs the official driver and a COM port visible in Device Manager. Clone cables labeled **KWP2000** often use counterfeit FTDI chips. Stock Windows FTDI drivers blacklist those chips, so they will not work. See [Getting started — Cable](getting-started.md#cable).
 - MacOS: a genuine FTDI adapter uses the built-in driver and shows up as `/dev/cu.usbserial-*`. A CH340 adapter needs WCH's DriverKit extension, approved once in System Settings, and shows up as `/dev/cu.wchusbserial*`. See [Getting started — Cable](getting-started.md#cable).
 - Linux: `ecuflash usb` lists `/dev/ttyUSB*` and `/dev/ttyACM*` without opening them. Connecting still needs permission to open the node, typically the `dialout` group. An FTDI adapter also needs its latency timer set to 2 ms. The kernel default is 16. See [Getting started — Cable](getting-started.md#cable).
+- OpenPort 2.0: remove the microSD card if the cable is listed as storage. On Windows 11 Code 39, see [Getting started — OpenPort 2.0](getting-started.md#openport-20).
 - Ross-Tech HEX-USB / HEX-USB+CAN: install [VCP](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php), dumb pass-through, smart mode off. HEX-V2 and HEX-NET never appear as a usable dumb K-line device. See [Getting started — Cable](getting-started.md#cable).
 - Try another USB port. Unplug other serial adapters so the list is obvious.
 

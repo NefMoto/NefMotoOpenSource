@@ -221,6 +221,78 @@ namespace Communication
             return _type.GetHashCode() ^ _portName.GetHashCode();
         }
     }
+
+    /// <summary>
+    /// Tactrix OpenPort 2.0. Path is a COM name, a CDC node, or a Windows device interface path.
+    /// </summary>
+    public class OpenPortDeviceInfo : DeviceInfo
+    {
+        private readonly string _path;
+        private readonly string _description;
+        private readonly string _serialNumber;
+        private readonly bool _storage;
+
+        public OpenPortDeviceInfo(string path, string description = null, string serialNumber = null, bool storage = false)
+        {
+            _path = path ?? throw new ArgumentNullException(nameof(path));
+            _storage = storage;
+            _description = description ?? (_storage
+                ? "OpenPort 2.0 (remove the microSD card)"
+                : "OpenPort 2.0 (" + path + ")");
+            _serialNumber = serialNumber ?? string.Empty;
+        }
+
+        public override string Description
+        {
+            get { return _description; }
+        }
+
+        public override string SerialNumber
+        {
+            get { return _serialNumber; }
+        }
+
+        public override string DeviceID
+        {
+            get { return _path; }
+        }
+
+        public override DeviceType Type
+        {
+            get { return DeviceType.OpenPort; }
+        }
+
+        /// <summary>
+        /// COM port, CDC node, or Windows device path used to open the cable.
+        /// </summary>
+        public string Path
+        {
+            get { return _path; }
+        }
+
+        /// <summary>
+        /// True when a microSD card made the cable enumerate as storage.
+        /// </summary>
+        public bool IsStorage
+        {
+            get { return _storage; }
+        }
+
+        public override bool Equals(object obj)
+        {
+            if (obj is OpenPortDeviceInfo other)
+            {
+                return _path == other._path;
+            }
+
+            return false;
+        }
+
+        public override int GetHashCode()
+        {
+            return _path.GetHashCode();
+        }
+    }
 }
 
 // vi: set sw=4 ts=8 expandtab:

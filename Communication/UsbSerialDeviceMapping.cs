@@ -27,15 +27,17 @@ namespace Communication
     /// </summary>
     internal readonly struct UsbSerialPort
     {
-        public UsbSerialPort(int vendorId, string portPath, string productName, string serialNumber)
+        public UsbSerialPort(int vendorId, string portPath, string productName, string serialNumber, int productId = 0)
         {
             VendorId = vendorId;
             PortPath = portPath;
             ProductName = productName;
             SerialNumber = serialNumber;
+            ProductId = productId;
         }
 
         public int VendorId { get; }
+        public int ProductId { get; }
         public string PortPath { get; }
         public string ProductName { get; }
         public string SerialNumber { get; }
@@ -50,12 +52,19 @@ namespace Communication
     {
         public const int FtdiVendorId = 0x0403;
         public const int Ch340VendorId = 0x1A86;
+        public const int OpenPortProductId = 0xCC4D;
+        public const int OpenPortStorageProductId = 0xCC4C;
 
-        public static DeviceInfo TryCreate(int vendorId, string portName, string description, string serialNumber)
+        public static DeviceInfo TryCreate(int vendorId, string portName, string description, string serialNumber, int productId = 0)
         {
             if (!IsUsablePort(portName))
             {
                 return null;
+            }
+
+            if ((vendorId == FtdiVendorId) && IsOpenPortProduct(productId))
+            {
+                return new OpenPortDeviceInfo(portName, description, serialNumber, productId == OpenPortStorageProductId);
             }
 
             if (vendorId == FtdiVendorId)
@@ -69,6 +78,11 @@ namespace Communication
             }
 
             return null;
+        }
+
+        public static bool IsOpenPortProduct(int productId)
+        {
+            return (productId == OpenPortProductId) || (productId == OpenPortStorageProductId);
         }
 
         public static bool IsUsablePort(string portName)

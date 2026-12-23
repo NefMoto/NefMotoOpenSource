@@ -96,6 +96,29 @@ public sealed class UsbSerialDeviceMappingTests
     }
 
     [Fact]
+    public void OpenPortAcm_IsNotFtdi()
+    {
+        DeviceInfo info = UsbSerialDeviceMapping.TryCreate(
+            UsbSerialDeviceMapping.FtdiVendorId, "/dev/ttyACM0", "OpenPort 2.0", "OP1", UsbSerialDeviceMapping.OpenPortProductId);
+
+        OpenPortDeviceInfo open = Assert.IsType<OpenPortDeviceInfo>(info);
+        Assert.Equal(DeviceType.OpenPort, open.Type);
+        Assert.Equal("/dev/ttyACM0", open.Path);
+        Assert.Equal("OP1", open.SerialNumber);
+        Assert.False(open.IsStorage);
+    }
+
+    [Fact]
+    public void FtdiWithoutOpenPortPid_StaysFtdi()
+    {
+        DeviceInfo info = UsbSerialDeviceMapping.TryCreate(
+            UsbSerialDeviceMapping.FtdiVendorId, "/dev/ttyUSB0", "FT232R", "A1", 0x6001);
+
+        SerialPortDeviceInfo ftdi = Assert.IsType<SerialPortDeviceInfo>(info);
+        Assert.Equal(DeviceType.FTDI, ftdi.Type);
+    }
+
+    [Fact]
     public void WindowsComPort_IsKeptForCh340()
     {
         SerialPortDeviceInfo ch340 = Assert.IsType<SerialPortDeviceInfo>(UsbSerialDeviceMapping.TryCreate(
@@ -108,3 +131,5 @@ public sealed class UsbSerialDeviceMappingTests
         Assert.Equal(string.Empty, ch340.SerialNumber);
     }
 }
+
+// vi: set sw=4 ts=8 expandtab:

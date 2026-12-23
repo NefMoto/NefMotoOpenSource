@@ -48,6 +48,8 @@ namespace Communication
         {
             var devices = new List<DeviceInfo>();
 
+            OpenPortCommunicationDevice.LogMessage = LogMessage;
+
             // Windows D2XX. The loader is a no-op off Windows, so this stays empty on macOS and Linux.
             devices.AddRange(FtdiCommunicationDevice.Enumerate(LogMessage));
 
@@ -58,6 +60,7 @@ namespace Communication
             else
             {
                 devices.AddRange(Ch340CommunicationDevice.Enumerate(LogMessage));
+                devices.AddRange(OpenPortCommunicationDevice.Enumerate(LogMessage));
             }
 
             return devices;
@@ -72,6 +75,12 @@ namespace Communication
             if (deviceInfo == null)
             {
                 return null;
+            }
+
+            if (deviceInfo is OpenPortDeviceInfo)
+            {
+                OpenPortCommunicationDevice.LogMessage = LogMessage;
+                return new OpenPortCommunicationDevice();
             }
 
             if (deviceInfo is SerialPortDeviceInfo)

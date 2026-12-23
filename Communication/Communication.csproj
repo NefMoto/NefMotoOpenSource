@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\FTD2XX_NET\FTD2XX_NET.csproj" />
+    <ProjectReference Include="..\OpenPort\OpenPort.csproj" />
     <ProjectReference Include="..\Shared\Shared.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -82,17 +82,18 @@ namespace Communication
                 return;
             }
 
-            if (!TryFindUsbIdentity(service, out int vendorId, out string product, out string serial))
+            if (!TryFindUsbIdentity(service, out int vendorId, out int productId, out string product, out string serial))
             {
                 return;
             }
 
-            found.Add(new UsbSerialPort(vendorId, callout, product, serial));
+            found.Add(new UsbSerialPort(vendorId, callout, product, serial, productId));
         }
 
-        private static bool TryFindUsbIdentity(uint entry, out int vendorId, out string product, out string serial)
+        private static bool TryFindUsbIdentity(uint entry, out int vendorId, out int productId, out string product, out string serial)
         {
             vendorId = 0;
+            productId = 0;
             product = null;
             serial = null;
             uint current = entry;
@@ -104,6 +105,7 @@ namespace Communication
                     if (TryReadInt(current, "idVendor", out int vid))
                     {
                         vendorId = vid;
+                        TryReadInt(current, "idProduct", out productId);
                         product = ReadString(current, "USB Product Name");
                         serial = ReadString(current, "USB Serial Number");
                         return true;

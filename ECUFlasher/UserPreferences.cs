@@ -248,6 +248,17 @@ namespace ECUFlasher
                 };
             }
 
+            if (info is OpenPortDeviceInfo open)
+            {
+                return new SavedDevice
+                {
+                    Kind = DeviceType.OpenPort,
+                    Description = open.Description,
+                    SerialNumber = open.SerialNumber,
+                    PortName = open.Path,
+                };
+            }
+
             return null;
         }
 
@@ -287,6 +298,17 @@ namespace ECUFlasher
                 }
 
                 return !string.IsNullOrEmpty(PortName) && serial.PortName == PortName;
+            }
+
+            if (info is OpenPortDeviceInfo open)
+            {
+                if (!string.IsNullOrEmpty(SerialNumber) && !string.IsNullOrEmpty(open.SerialNumber) &&
+                    open.SerialNumber == SerialNumber)
+                {
+                    return true;
+                }
+
+                return !string.IsNullOrEmpty(PortName) && open.Path == PortName;
             }
 
             return false;

@@ -274,3 +274,6 @@ __pycache__/
 
 # vi swap files
 .*.swp
+
+# Local vendor clones
+/vendor/

@@ -336,7 +336,7 @@ namespace Communication
                 foreach (UsbSerialPort port in QueryUsbSerialPorts())
                 {
                     DeviceInfo info = UsbSerialDeviceMapping.TryCreate(
-                        port.VendorId, port.PortPath, port.ProductName, port.SerialNumber);
+                        port.VendorId, port.PortPath, port.ProductName, port.SerialNumber, port.ProductId);
                     if (info == null)
                     {
                         continue;

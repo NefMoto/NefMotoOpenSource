@@ -91,6 +91,7 @@ namespace Ecuflash
 
             Verbosity = request!.Verbosity;
             DebugTrace = request.Debug;
+            DeviceManager.LogMessage = LogStatus;
             if (Verbosity > 0)
             {
                 Err("ecuflash " + VersionText());
@@ -106,6 +107,7 @@ namespace Ecuflash
             }
 
             int status;
+            var started = Stopwatch.StartNew();
             try
             {
                 status = Run(request);
@@ -116,6 +118,7 @@ namespace Ecuflash
                 FinishRewrittenLine();
             }
 
+            Err("Elapsed " + FormatElapsed(started.Elapsed) + ".");
             return status;
         }
 
@@ -2585,7 +2588,7 @@ namespace Ecuflash
             var devices = new List<DeviceInfo>();
             foreach (DeviceInfo info in DeviceManager.EnumerateAllDevices())
             {
-                if ((info.Type == DeviceType.FTDI) || (info.Type == DeviceType.CH340))
+                if ((info.Type == DeviceType.FTDI) || (info.Type == DeviceType.CH340) || (info.Type == DeviceType.OpenPort))
                 {
                     devices.Add(info);
                 }
@@ -3501,7 +3504,7 @@ namespace Ecuflash
             writer.WriteLine("File arguments come after the command words. Role depends on the command.");
             writer.WriteLine();
             writer.WriteLine("Commands:");
-            Command(writer, "usb", "Print each FTDI or CH340 device as index, type, free or in use, description, and serial.");
+            Command(writer, "usb", "Print each FTDI, CH340, or OpenPort device as index, type, free or in use, description, and serial.");
             Command(writer, "layouts", "Print each layout basename under MemoryLayouts.");
             Command(writer, "kwp info", "Read the ECU identification. An optional FILE writes the same lines.");
             Command(writer, "kwp timing", "On the programming wake, set the inter-byte gap from the timing limits and read the ident list. Erase does not start.");
@@ -3543,7 +3546,7 @@ namespace Ecuflash
             Option(writer, "-f, --force", "answer confirmation prompts and do not wait");
             writer.WriteLine();
             writer.WriteLine("Output: product lines go to stdout indented two spaces, or to FILE unindented.");
-            writer.WriteLine("Stderr: errors, progress, prompts, and -v/-d. Quiet except errors and progress.");
+            writer.WriteLine("Stderr: errors, progress, prompts, Elapsed, and -v/-d. Quiet except errors, progress, and Elapsed.");
             writer.WriteLine("-v shows USER status; -vv adds LOG; -vvv adds DEV; -d adds TRACE.");
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());
@@ -3741,6 +3744,11 @@ namespace Ecuflash
             {
                 Err(message);
             }
+        }
+
+        static string FormatElapsed(TimeSpan elapsed)
+        {
+            return $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}.{elapsed.Milliseconds:D3}";
         }
 
         internal sealed class Request

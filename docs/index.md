@@ -17,6 +17,7 @@ Project overview, features, and requirements: [README.md](../README.md).
 
 - [status-message-sinks.md](status-message-sinks.md) — where each `StatusMessageType` goes: GUI pane, log file, and `ecuflash` stderr/stdout
 - [KWP2000.md](KWP2000.md) — connect, RAM kernel after write, settings persistence, ECU family exceptions
+- [OpenPort.md](OpenPort.md) — Tactrix OpenPort 2.0 K-line: USB ids, cable commands, five-baud `atw`, fast init `aty`, bootmode `DATA_RATE` and `LOOPBACK`
 - [M5.9.2.md](M5.9.2.md) — M5.9.2 first-wake KWP: pin 43, speed byte, security, erase, and download
 - [ME7-K-line-addresses.md](ME7-K-line-addresses.md) — slow-init and fast-init addresses in the application firmware
 - [ME7-eeprom-checksum.md](ME7-eeprom-checksum.md) — 95040, 95P08, and 95160 page sum for ME7.1, ME7.5, and ME7.1.1

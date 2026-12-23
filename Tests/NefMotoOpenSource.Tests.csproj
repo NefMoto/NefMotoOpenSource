@@ -19,6 +19,7 @@
     <ProjectReference Include="..\ecuflash\ecuflash.csproj" />
     <ProjectReference Include="..\Checksum\Checksum.csproj" />
     <ProjectReference Include="..\Communication\Communication.csproj" />
+    <ProjectReference Include="..\OpenPort\OpenPort.csproj" />
     <ProjectReference Include="..\Shared\Shared.csproj" />
   </ItemGroup>
   <ItemGroup>
