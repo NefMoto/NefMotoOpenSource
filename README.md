@@ -39,23 +39,23 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 
 ### Supported Hardware
 
-- **Dumb-mode K+DCAN or KKL cable** — one unit with USB-to-serial (FTDI or CH340 chipset) and K-line pass-through to the ECU (no protocol translation)
-  - KWP2000 slow init and fast init (same per-bit break timing for slow init on both chipsets)
-  - Bootmode
-- **Tactrix OpenPort 2.0** — KWP2000 and bootmode on Windows, macOS, and Linux. Ground the boot pin by hand. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
-- **Legacy Ross-Tech** — discontinued HEX-USB or HEX-USB+CAN only; see [Requirements](#requirements)
-- Some clone adapters or drivers may fail slow init — enable **Slow init timing log** in KWP2000 settings. Fake FTDI **KWP2000**-labeled cables are blacklisted by stock Windows FTDI drivers. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+- **Dumb-mode K+DCAN or KKL cable** — USB-to-serial (FTDI or CH340) and K-line pass-through, with no protocol translation
+- **Tactrix OpenPort 2.0**
+- **Legacy Ross-Tech HEX-USB or HEX-USB+CAN** — discontinued; see [Requirements](#requirements)
+
+Some clone adapters or drivers may fail slow init. Enable **Slow init timing log** in KWP2000 settings. Fake FTDI **KWP2000**-labeled cables are blacklisted by stock Windows FTDI drivers. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
 
 ## Limitations
 
-### USB Adapters (KWP2000)
+### KWP2000
 
-- Slow init uses per-bit break timing (not a single low-baud UART frame). Validated on ME7.1 and ME7.5 bench with FTDI and CH340. [Getting started](docs/user-guide/getting-started.md#connect-with-slow-init)
+- Slow init uses per-bit break timing (not a single low-baud UART frame). Validated on ME7.1 and ME7.5 bench. [Getting started](docs/user-guide/getting-started.md#connect-with-slow-init)
 - Clone or poor-quality adapters may fail slow init on either chip type; **Slow init timing log** helps compare timing. Fake FTDI chips in cables labeled **KWP2000** are blacklisted by stock Windows FTDI drivers. [Troubleshooting](docs/user-guide/troubleshooting.md#slow-init-fails)
 - In-car K-line (cluster) is not the same as bench. [Getting started](docs/user-guide/getting-started.md#bench-vs-in-the-car)
 
 ### Bootmode
 
+- Ground the boot pin as power comes up, then release it. [Bootmode](docs/user-guide/bootmode.md)
 - Prefer **57600** or **38400**. 9600/19200 may fail non-deterministically on CH340. **124800** after you have verified it. [Bootmode](docs/user-guide/bootmode.md#baud), [issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 
 ### Platform
@@ -106,7 +106,7 @@ The MSI is 64-bit and installs to `C:\Program Files\NefMotoECUFlasher`, adding `
 - [.NET 10 Desktop Runtime (x64)](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe) — the MSI checks for this. The SDK, console runtime, ASP.NET runtime, and .NET 8 Desktop runtime are not sufficient. The Unix `ecuflash` tar.gz archives are self-contained and do not need a separate .NET install.
 - OBD-II/USB cable — **either**:
   - A dumb-mode K+DCAN or KKL cable: USB-to-serial with an FTDI or CH340 chipset, K-line pass-through to the ECU (no protocol translation), **or**
-  - A Tactrix OpenPort 2.0 for KWP2000 and bootmode, **or**
+  - A Tactrix OpenPort 2.0, **or**
   - A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled — the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
 
 *Ross-Tech HEX-V2 and HEX-NET are not supported; they lack dumb K-line pass-through. Do not use KII-USB (poor pass-through).*
