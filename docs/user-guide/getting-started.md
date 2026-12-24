@@ -22,7 +22,7 @@ If slow init fails, fast init will likely fail too and is not worth trying. Some
 - Download the matching `ecuflash-*-osx-*.tar.gz` or `ecuflash-*-linux-*.tar.gz` from the same release page (`osx-arm64` / `osx-x64` / `linux-arm64` / `linux-x64`).
 - Unpack and run `./ecuflash` from that folder. The archive is self-contained (no separate .NET install).
 - See [Cable](#cable) for serial nodes, the `dialout` group, and the Linux FTDI latency timer.
-- The MSI and ECUFlasher window are Windows only. `ecuflash` lists FTDI and CH340 cables on MacOS and Linux; see [Cable](#cable).
+- The MSI and ECUFlasher window are Windows only. `ecuflash` lists FTDI, CH340, and OpenPort cables on MacOS and Linux; see [Cable](#cable).
 
 To build from source instead, see [BUILDING.md](../BUILDING.md).
 
@@ -40,6 +40,7 @@ At startup the app checks for a newer release. If one exists, a window shows the
 You need **either**:
 
 - A dumb-mode K+DCAN or KKL cable: USB-to-serial with an FTDI or CH340 chipset, K-line pass-through to the ECU (no protocol translation), **or**
+- A Tactrix OpenPort 2.0 for KWP2000 and bootmode, **or**
 - A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled — the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
 
 > [!WARNING]
@@ -54,6 +55,16 @@ Many cheap cables labeled **KWP2000** (in particular, black housings with plain 
 On MacOS, `ecuflash` opens these cables as serial ports. A genuine FTDI adapter uses the driver built into MacOS and shows up as `/dev/cu.usbserial-*`. A CH340 adapter needs WCH's CH340 DriverKit extension, approved once in System Settings, and shows up as `/dev/cu.wchusbserial*`.
 
 On Linux, the kernel drivers `ftdi_sio` (FTDI) and `ch341` (CH340) create `/dev/ttyUSB*` or `/dev/ttyACM*`. `ecuflash usb` lists those nodes and does not open them. A connect opens the node, which usually requires the `dialout` group.
+
+### OpenPort 2.0
+
+KWP2000 and bootmode. Ground the boot pin by hand. Protocol detail: [OpenPort 2.0](../OpenPort.md).
+
+- Windows: pick the cable in the device list. It may show as a COM port, or as OpenPort 2.0 when Tactrix's driver or WinUSB is bound. If Device Manager shows Code 39, leave `usbser.sys` in place or use the openport-winusb driver. This app does not install Tactrix's 32-bit DLL.
+- MacOS: `/dev/cu.usbmodem*`. No driver install and no sudo.
+- Linux: `/dev/ttyACM*`. Opening the node usually needs the `dialout` group, or a udev rule for `0403:cc4d`.
+- Remove the microSD card if the cable shows up as storage.
+- Slow init is the default. If fast init fails, pass `--slow`.
 
 ### Linux FTDI
 
@@ -113,7 +124,7 @@ Slow init is the default. Use it on the bench and in the car unless you already 
 - In the car, K-line often goes through the cluster. That is slower and less predictable than a direct bench wire. A failed connect there is the handshake, not a bad CH340 chip.
 - **Verify cable in dumb mode** is on by default. A failure there usually means the adapter is not in dumb pass-through, TX/RX echo is wrong, or you are using Ross-Tech cable that is not supported or is set to "Boot in intelligent mode".
 
-Slow init and fast init are both supported with FTDI and CH340. Automatic fallback from fast to slow is not in every connect path.
+Slow init and fast init are both supported with FTDI, CH340, and OpenPort 2.0. Automatic fallback from fast to slow is not in every connect path.
 
 ## Fast init
 

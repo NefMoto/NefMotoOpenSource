@@ -95,7 +95,8 @@ namespace Communication
     public enum DeviceType
     {
         FTDI,
-        CH340
+        CH340,
+        OpenPort
     }
 
     /// <summary>

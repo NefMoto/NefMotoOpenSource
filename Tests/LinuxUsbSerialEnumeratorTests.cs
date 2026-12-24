@@ -35,20 +35,21 @@ public sealed class LinuxUsbSerialEnumeratorTests
         string root = Path.Combine(Path.GetTempPath(), "nm-sysfs-" + Guid.NewGuid().ToString("N"));
         try
         {
-            WriteUsb(root, "1-1", "ttyUSB0", "0403", "FT232R USB UART\n", "A1\n");
-            WriteUsb(root, "1-2", "ttyUSB1", "1a86", "USB Serial\n", "SER\n");
+            WriteUsb(root, "1-1", "ttyUSB0", "0403", "FT232R USB UART\n", "A1\n", "6001");
+            WriteUsb(root, "1-2", "ttyUSB1", "1a86", "USB Serial\n", "SER\n", "7523");
+            WriteUsb(root, "1-3", "ttyACM0", "0403", "OpenPort 2.0\n", "OP1\n", "cc4d");
             WritePlain(root, "ttyS0");
 
             var byPath = new Dictionary<string, DeviceInfo>();
             foreach (UsbSerialPort port in LinuxUsbSerialEnumerator.Query(root))
             {
                 DeviceInfo info = UsbSerialDeviceMapping.TryCreate(
-                    port.VendorId, port.PortPath, port.ProductName, port.SerialNumber);
+                    port.VendorId, port.PortPath, port.ProductName, port.SerialNumber, port.ProductId);
                 Assert.NotNull(info);
                 byPath.Add(port.PortPath, info);
             }
 
-            Assert.Equal(2, byPath.Count);
+            Assert.Equal(3, byPath.Count);
 
             SerialPortDeviceInfo ftdi = Assert.IsType<SerialPortDeviceInfo>(byPath["/dev/ttyUSB0"]);
             Assert.Equal(DeviceType.FTDI, ftdi.Type);
@@ -60,11 +61,17 @@ public sealed class LinuxUsbSerialEnumeratorTests
             Assert.Equal("USB Serial", ch340.Description);
             Assert.Equal("SER", ch340.SerialNumber);
             Assert.Equal("/dev/ttyUSB1_USB Serial", ch340.DeviceID);
+
+            OpenPortDeviceInfo open = Assert.IsType<OpenPortDeviceInfo>(byPath["/dev/ttyACM0"]);
+            Assert.Equal(DeviceType.OpenPort, open.Type);
+            Assert.Equal("OpenPort 2.0", open.Description);
+            Assert.Equal("OP1", open.SerialNumber);
         }
         finally
         {
             RemoveLink(Path.Combine(root, "class", "tty", "ttyUSB0", "device"));
             RemoveLink(Path.Combine(root, "class", "tty", "ttyUSB1", "device"));
+            RemoveLink(Path.Combine(root, "class", "tty", "ttyACM0", "device"));
             RemoveLink(Path.Combine(root, "class", "tty", "ttyS0", "device"));
             if (Directory.Exists(root))
             {
@@ -109,9 +116,9 @@ public sealed class LinuxUsbSerialEnumeratorTests
     {
         try
         {
-            WriteClassNode(root, links, "1-4", "ttyUSB0", "0403\n", "K+DCAN\n", "A6000001\n", Path.Combine("..", "..", "..", "ttyUSB0"));
+            WriteClassNode(root, links, "1-4", "ttyUSB0", "0403\n", "K+DCAN\n", "A6000001\n", Path.Combine("..", "..", "..", "ttyUSB0"), "6001\n");
             // A device link that points at itself must not drop the node above.
-            WriteClassNode(root, links, "1-5", "ttyUSB1", "0403\n", "loop\n", "L\n", "device");
+            WriteClassNode(root, links, "1-5", "ttyUSB1", "0403\n", "loop\n", "L\n", "device", "6001\n");
             return true;
         }
         catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
@@ -120,12 +127,12 @@ public sealed class LinuxUsbSerialEnumeratorTests
         }
     }
 
-    private static void WriteClassNode(string root, List<string> links, string usbName, string ttyName, string vendor, string product, string serial, string deviceTarget)
+    private static void WriteClassNode(string root, List<string> links, string usbName, string ttyName, string vendor, string product, string serial, string deviceTarget, string? productId = null)
     {
         string usb = Path.Combine(root, "devices", "usb", usbName);
         string ttyReal = Path.Combine(usb, usbName + ".1.0", ttyName, "tty", ttyName);
         Directory.CreateDirectory(ttyReal);
-        WriteIds(usb, vendor, product, serial);
+        WriteIds(usb, vendor, product, serial, productId);
 
         string classDir = Path.Combine(root, "class", "tty");
         Directory.CreateDirectory(classDir);
@@ -137,20 +144,24 @@ public sealed class LinuxUsbSerialEnumeratorTests
         Directory.CreateSymbolicLink(deviceLink, deviceTarget);
     }
 
-    private static void WriteIds(string dir, string vendor, string product, string serial)
+    private static void WriteIds(string dir, string vendor, string product, string serial, string? productId = null)
     {
         File.WriteAllText(Path.Combine(dir, "idVendor"), vendor);
         File.WriteAllText(Path.Combine(dir, "product"), product);
         File.WriteAllText(Path.Combine(dir, "serial"), serial);
+        if (!string.IsNullOrEmpty(productId))
+        {
+            File.WriteAllText(Path.Combine(dir, "idProduct"), productId);
+        }
     }
 
-    private static void WriteUsb(string root, string usbName, string ttyName, string vendor, string product, string serial)
+    private static void WriteUsb(string root, string usbName, string ttyName, string vendor, string product, string serial, string? productId = null)
     {
         // Real sysfs uses "1-1:1.0". ':' is illegal in a Windows path, and the walk only needs a child of the USB device.
         string usb = Path.Combine(root, "devices", "usb", usbName);
         string iface = Path.Combine(usb, usbName + ".1.0");
         Directory.CreateDirectory(iface);
-        WriteIds(usb, vendor, product, serial);
+        WriteIds(usb, vendor, product, serial, productId);
 
         string tty = Path.Combine(root, "class", "tty", ttyName);
         Directory.CreateDirectory(tty);
@@ -202,3 +213,5 @@ public sealed class LinuxUsbSerialEnumeratorTests
         LinkDevice(Path.Combine(tty, "device"), Path.Combine("..", "..", "..", "devices", "platform", "serial"));
     }
 }
+
+// vi: set sw=4 ts=8 expandtab:

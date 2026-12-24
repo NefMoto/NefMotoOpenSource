@@ -24,6 +24,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FTD2XX_NET;
+using OpenPort;
 
 namespace Communication
 {
@@ -37,7 +38,7 @@ namespace Communication
             bool needNodes = false;
             for (int i = 0; i < devices.Count; i++)
             {
-                if (devices[i] is SerialPortDeviceInfo)
+                if ((devices[i] is SerialPortDeviceInfo) || (devices[i] is OpenPortDeviceInfo))
                 {
                     needNodes = true;
                     break;
@@ -63,19 +64,31 @@ namespace Communication
 
             if ((device is SerialPortDeviceInfo serial) && (nodes != null))
             {
-                if (nodes.Contains(serial.PortName))
-                {
-                    return true;
-                }
+                return NodeHeld(serial.PortName, nodes);
+            }
 
-                if (OperatingSystem.IsWindows())
+            if ((device is OpenPortDeviceInfo open) && (nodes != null) && OpenPortStream.IsSerialPath(open.Path))
+            {
+                return NodeHeld(open.Path, nodes);
+            }
+
+            return false;
+        }
+
+        static bool NodeHeld(string portName, HashSet<string> nodes)
+        {
+            if (nodes.Contains(portName))
+            {
+                return true;
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                foreach (string name in DosDevices(portName))
                 {
-                    foreach (string name in DosDevices(serial.PortName))
+                    if (nodes.Contains(name))
                     {
-                        if (nodes.Contains(name))
-                        {
-                            return true;
-                        }
+                        return true;
                     }
                 }
             }

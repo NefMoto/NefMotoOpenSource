@@ -504,6 +504,7 @@ namespace Communication
                         // Reset and purge the device
                         if (mCommunicationDevice.Reset() && mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX))
                         {
+                            mConsumeTransmitEcho = deviceInfo.Type != DeviceType.OpenPort;
                             DisplayStatusMessage("Opened " + deviceInfo.Type + " device.", StatusMessageType.LOG);
                             DisplayStatusMessage(deviceInfo.Type + " device info - Description: " + deviceInfo.Description
                                 + " Serial Number: " + deviceInfo.SerialNumber + " Device ID: " + deviceInfo.DeviceID, StatusMessageType.LOG);

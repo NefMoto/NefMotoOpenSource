@@ -32,6 +32,7 @@ Developer note for `StatusMessageType` and where each value goes in the GUI, the
 | `Error` / `ERROR` | stderr | yes | yes | yes | yes | yes |
 | `Progress` / `PROGRESS` | stderr | yes | yes | yes | yes | yes |
 | Prompts | stderr | yes | yes | yes | yes | yes |
+| `Elapsed` | stderr | yes | yes | yes | yes | yes |
 | `USER` | stderr | no | yes | yes | yes | (with `-v`) |
 | `LOG` | stderr | no | no | yes | yes | (with `-vv`) |
 | `DEV` / `DEV_USER` | stderr | no | no | no | yes | (with `-vvv`) |

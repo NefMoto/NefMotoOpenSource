@@ -55,12 +55,12 @@ namespace Communication
             foreach (string ttyDir in Directory.GetDirectories(classTty))
             {
                 string name = Path.GetFileName(ttyDir);
-                if (!IsUsbSerialName(name) || !TryReadIdentity(ttyDir, rootFull, out int vendorId, out string product, out string serial))
+                if (!IsUsbSerialName(name) || !TryReadIdentity(ttyDir, rootFull, out int vendorId, out int productId, out string product, out string serial))
                 {
                     continue;
                 }
 
-                found.Add(new UsbSerialPort(vendorId, "/dev/" + name, product, serial));
+                found.Add(new UsbSerialPort(vendorId, "/dev/" + name, product, serial, productId));
             }
 
             return found;
@@ -72,9 +72,10 @@ namespace Communication
                 || name.StartsWith("ttyACM", StringComparison.Ordinal);
         }
 
-        private static bool TryReadIdentity(string ttyDir, string rootFull, out int vendorId, out string product, out string serial)
+        private static bool TryReadIdentity(string ttyDir, string rootFull, out int vendorId, out int productId, out string product, out string serial)
         {
             vendorId = 0;
+            productId = 0;
             product = null;
             serial = null;
             try
@@ -98,6 +99,12 @@ namespace Communication
                     string vendorPath = Path.Combine(current, "idVendor");
                     if (File.Exists(vendorPath) && TryParseVendor(vendorPath, out vendorId))
                     {
+                        string productPath = Path.Combine(current, "idProduct");
+                        if (File.Exists(productPath))
+                        {
+                            TryParseVendor(productPath, out productId);
+                        }
+
                         product = ReadTrimmed(Path.Combine(current, "product"));
                         serial = ReadTrimmed(Path.Combine(current, "serial"));
                         return true;

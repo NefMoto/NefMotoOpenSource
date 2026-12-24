@@ -42,6 +42,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 - **Dumb-mode K+DCAN or KKL cable** — one unit with USB-to-serial (FTDI or CH340 chipset) and K-line pass-through to the ECU (no protocol translation)
   - KWP2000 slow init and fast init (same per-bit break timing for slow init on both chipsets)
   - Bootmode
+- **Tactrix OpenPort 2.0** — KWP2000 and bootmode on Windows, macOS, and Linux. Ground the boot pin by hand. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
 - **Legacy Ross-Tech** — discontinued HEX-USB or HEX-USB+CAN only; see [Requirements](#requirements)
 - Some clone adapters or drivers may fail slow init — enable **Slow init timing log** in KWP2000 settings. Fake FTDI **KWP2000**-labeled cables are blacklisted by stock Windows FTDI drivers. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
 
@@ -60,7 +61,7 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 ### Platform
 
 - The ECUFlasher window and the MSI are Windows only. [Getting started](docs/user-guide/getting-started.md#install)
-- `ecuflash` opens FTDI and CH340 cables on macOS and Linux. `ecuflash usb` lists them and does not open the node. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`). Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`). Opening the node usually requires the `dialout` group. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+- `ecuflash` opens FTDI, CH340, and OpenPort 2.0 cables on macOS and Linux. `ecuflash usb` lists them and does not open the node. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`); OpenPort uses `/dev/cu.usbmodem*`. Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`) and `cdc_acm` for OpenPort (`/dev/ttyACM*`). Opening the node usually requires the `dialout` group. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
 
 ### ECU Support
 
@@ -105,6 +106,7 @@ The MSI is 64-bit and installs to `C:\Program Files\NefMotoECUFlasher`, adding `
 - [.NET 10 Desktop Runtime (x64)](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe) — the MSI checks for this. The SDK, console runtime, ASP.NET runtime, and .NET 8 Desktop runtime are not sufficient. The Unix `ecuflash` tar.gz archives are self-contained and do not need a separate .NET install.
 - OBD-II/USB cable — **either**:
   - A dumb-mode K+DCAN or KKL cable: USB-to-serial with an FTDI or CH340 chipset, K-line pass-through to the ECU (no protocol translation), **or**
+  - A Tactrix OpenPort 2.0 for KWP2000 and bootmode, **or**
   - A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled — the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
 
 *Ross-Tech HEX-V2 and HEX-NET are not supported; they lack dumb K-line pass-through. Do not use KII-USB (poor pass-through).*

@@ -2,7 +2,7 @@
 
 Connect setup: [Getting started](getting-started.md). NAK or a wrong ACK: [Troubleshooting](troubleshooting.md#bootmode-nak-or-wrong-ack).
 
-Flash read and write are on the **Flashing** tab. Set the protocol to **Boot Mode** before connecting.
+Flash read and write are on the **Flashing** tab. Set the protocol to **Boot Mode** before connecting. OpenPort 2.0 does bootmode; ground the boot pin by hand. [Getting started — OpenPort 2.0](getting-started.md#openport-20).
 
 ## When to use it
 

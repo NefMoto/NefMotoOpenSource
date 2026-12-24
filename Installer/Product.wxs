@@ -169,6 +169,9 @@
       <Component Id="Communication.dll" Guid="*">
         <File Id="Communication.dll" Name="Communication.dll" Source="$(var.TargetDir)Communication.dll" KeyPath="yes" />
       </Component>
+      <Component Id="OpenPort.dll" Guid="*">
+        <File Id="OpenPort.dll" Name="OpenPort.dll" Source="$(var.TargetDir)OpenPort.dll" KeyPath="yes" />
+      </Component>
       <Component Id="ECUShared.dll" Guid="*">
         <File Id="ECUShared.dll" Name="ECUShared.dll" Source="$(var.TargetDir)ECUShared.dll" KeyPath="yes" />
       </Component>

@@ -101,7 +101,7 @@ ecuflash:
 
 clean:
 	@echo "Cleaning build artifacts..."
-	@find . -type d \( -name "bin" -o -name "obj" \) -exec rm -rf {} + 2>/dev/null || true
+	@find . -path ./vendor -prune -o -type d \( -name "bin" -o -name "obj" \) -exec rm -rf {} + 2>/dev/null || true
 	@rm -rf publish
 	@rm -f ecuflash-*-linux-*.tar.gz ecuflash-*-osx-*.tar.gz ecuflash-*-win-*.tar.gz
 

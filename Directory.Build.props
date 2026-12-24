@@ -6,6 +6,7 @@
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'FTD2XX_NET'">true</IsNonWindowsTfm>
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'Shared'">true</IsNonWindowsTfm>
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'Communication'">true</IsNonWindowsTfm>
+    <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'OpenPort'">true</IsNonWindowsTfm>
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'Checksum'">true</IsNonWindowsTfm>
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'ApplicationShared'">true</IsNonWindowsTfm>
     <IsNonWindowsTfm Condition="'$(MSBuildProjectName)' == 'NefMotoOpenSource.Tests'">true</IsNonWindowsTfm>

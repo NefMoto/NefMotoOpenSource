@@ -402,7 +402,7 @@ namespace Communication
 
                     if (setupSuccess)
                     {
-                        if (!ShouldVerifyDumbMode)
+                        if (!ShouldVerifyDumbMode || (mCommunicationDevice.Type == DeviceType.OpenPort))
                         {
                             success = true;
                         }
@@ -1095,6 +1095,11 @@ namespace Communication
             mCommunicationDevice.SetBitMode(0xFF, BitMode.Reset);
             setup &= mCommunicationDevice.SetBaudRate(DEFAULT_COMMUNICATION_BAUD_RATE);
             setup &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
+            if (mCommunicationDevice.Type == DeviceType.OpenPort)
+            {
+                mConsumeTransmitEcho = false;
+            }
+
             if (!setup)
             {
                 DisplayStatusMessage("Failed to setup " + (mCommunicationDevice?.Type.ToString() ?? "communication") + " device.", StatusMessageType.USER);
@@ -1261,7 +1266,26 @@ namespace Communication
                     SendMessage(start);
                     byte[] startBytes = start.GetMessageDataBytes(this);
 
-                    if (mCommunicationDevice.SetBreak(false))
+                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                    {
+                        if (openPort.FastInitRequest(startBytes, out byte[] fastReply))
+                        {
+                            openPort.InjectRx(fastReply);
+                            NoteOpenPortFastInitSent(startBytes);
+                            mFirstWakeFlashFastStartMessage = start;
+                            mFirstWakeFlashStartSent = true;
+                            mConnectAddress = target;
+                            sent = true;
+                        }
+                        else if (openPort.FastInitPulse() && TransmitMessage(startBytes, false, 1))
+                        {
+                            mFirstWakeFlashFastStartMessage = start;
+                            mFirstWakeFlashStartSent = true;
+                            mConnectAddress = target;
+                            sent = true;
+                        }
+                    }
+                    else if (mCommunicationDevice.SetBreak(false))
                     {
                         watch.Start();
                         long lowEndTime = watch.ElapsedTicks + lowTimeTicks;
@@ -1510,7 +1534,6 @@ namespace Communication
         }
 
         private readonly Stopwatch mFastInitRequestSentWatch = new Stopwatch();
-
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
         //PROTECTED METHODS
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2479,33 +2502,9 @@ namespace Communication
                 }
                 //need to read the address complement if this slow init started a KWP2000 session
                 // UART is already 8N1 from connect; do not SetDataCharacteristics here (issue #95 / 1.9.4.3)
-                if (result && IsKeyByte1ValidKWP2000(keyByte1, false) && IsKeyByte2ValidKWP2000(keyByte2, false))
+                if (result && SlowInitAcceptsKwp2000(keyByte1, keyByte2))
                 {
-                    // FTDI Read waits SetTimeouts per attempt; apply W4 window so we do not wait DeviceReadTimeOutMs (~1-2 s)
-                    success &= mCommunicationDevice.SetTimeouts(SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS, FTDIDeviceWriteTimeOutMs);
-
-                    LogSlowInitHandshakePhase("address complement read start");
-
-                    //read the complement of the address
-                    byte[] addressComplement = new byte[1];
-                    uint numBytesRead = 0;
-                    success &= mCommunicationDevice.Read(addressComplement, (uint)addressComplement.Length, ref numBytesRead, SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS);
-
-                    LogSlowInitHandshakePhase("address complement read done",
-                        numBytesRead > 0 ? addressComplement[0] : null,
-                        success && (numBytesRead == addressComplement.Length) && (addressComplement[0] == (byte)~connectAddress));
-
-                    DisplayStatusMessage("Slow init address complement read: success=" + success
-                        + ", read=" + numBytesRead
-                        + ", value=0x" + (numBytesRead > 0 ? addressComplement[0].ToString("X2") : "??")
-                        + ", expected=0x" + ((byte)~connectAddress).ToString("X2") + ".", StatusMessageType.LOG);
-
-                    if (!success || (numBytesRead != addressComplement.Length) || (addressComplement[0] != (byte)~connectAddress))
-                    {
-                        result = false;
-                        NoteSlowInitFailure("The address complement was not read.");
-                        DisplayStatusMessage("Failed to read address complement.", StatusMessageType.LOG);
-                    }
+                    result = ReadSlowInitAddressComplement(connectAddress);
                 }
                 else if (result)
                 {
@@ -2515,6 +2514,34 @@ namespace Communication
             }
 
             return result;
+        }
+
+        private bool ReadSlowInitAddressComplement(byte connectAddress)
+        {
+            bool success = mCommunicationDevice.SetTimeouts(SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS, FTDIDeviceWriteTimeOutMs);
+            LogSlowInitHandshakePhase("address complement read start");
+
+            byte[] addressComplement = new byte[1];
+            uint numBytesRead = 0;
+            success &= mCommunicationDevice.Read(addressComplement, (uint)addressComplement.Length, ref numBytesRead, SLOW_INIT_ADDRESS_COMPLEMENT_READ_TIMEOUT_MS);
+
+            LogSlowInitHandshakePhase("address complement read done",
+                numBytesRead > 0 ? addressComplement[0] : null,
+                success && (numBytesRead == addressComplement.Length) && (addressComplement[0] == (byte)~connectAddress));
+
+            DisplayStatusMessage("Slow init address complement read: success=" + success
+                + ", read=" + numBytesRead
+                + ", value=0x" + (numBytesRead > 0 ? addressComplement[0].ToString("X2") : "??")
+                + ", expected=0x" + ((byte)~connectAddress).ToString("X2") + ".", StatusMessageType.LOG);
+
+            if (!success || (numBytesRead != addressComplement.Length) || (addressComplement[0] != (byte)~connectAddress))
+            {
+                NoteSlowInitFailure("The address complement was not read.");
+                DisplayStatusMessage("Failed to read address complement.", StatusMessageType.LOG);
+                return false;
+            }
+
+            return true;
         }
 
         void NoteSlowInitFailure(string reason)
@@ -2554,28 +2581,44 @@ namespace Communication
                 {
                     uint numPreceedingBytesToIgnore = 0;
 
-                    string addressSendPath = "break-toggle";
+                    string addressSendPath = (mCommunicationDevice is OpenPortCommunicationDevice) ? "OpenPort atw" : "break-toggle";
                     DisplayStatusMessage("Slow init SendSlowInit: device=" + mCommunicationDevice.Type
                         + ", path=" + addressSendPath
                         + ", address=0x" + connectAddress.ToString("X2")
                         + ", format=" + (int)numDataBits + SlowInitParityLabel(parity).Substring(0, 1) + "1"
                         + ", post-address baud=" + currentBaudRate + ".", StatusMessageType.LOG);
 
-                    bool sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore, reportPercent);
-                    if (!sentSlowInitAddress && (mCommunicationDevice.Type == DeviceType.CH340))
+                    bool sentSlowInitAddress;
+                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
                     {
-                        DisplayStatusMessage("CH340 slow init: break-toggle send failed, trying low-baud UART.", StatusMessageType.LOG);
-                        addressSendPath = "CH340 low-baud UART";
-                        sentSlowInitAddress = SendSlowInitAddress_CH340_UsingLowBaudUart(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
+                        addressSendPath = "OpenPort atw";
+                        sentSlowInitAddress = openPort.FiveBaudInit(connectAddress, out byte openKb1, out byte openKb2);
+                        if (sentSlowInitAddress)
+                        {
+                            keyByte1 = (byte)(openKb1 & 0x7F);
+                            keyByte2 = (byte)(openKb2 & 0x7F);
+                            DiagnosticSessionBaudRate = currentBaudRate;
+                            result = true;
+                        }
+                    }
+                    else
+                    {
+                        sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore, reportPercent);
+                        if (!sentSlowInitAddress && (mCommunicationDevice.Type == DeviceType.CH340))
+                        {
+                            DisplayStatusMessage("CH340 slow init: break-toggle send failed, trying low-baud UART.", StatusMessageType.LOG);
+                            addressSendPath = "CH340 low-baud UART";
+                            sentSlowInitAddress = SendSlowInitAddress_CH340_UsingLowBaudUart(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
+                        }
                     }
 
-                    if (!sentSlowInitAddress)
+                    if (!sentSlowInitAddress && !result)
                     {
                         NoteSlowInitFailure("The address byte was not sent.");
                         DisplayStatusMessage("Slow init: address send failed via " + addressSendPath + ".", StatusMessageType.LOG);
                     }
 
-                    if (sentSlowInitAddress)
+                    if (sentSlowInitAddress && !result)
                     {
                         DisplayStatusMessage("Slow init: ignoring " + numPreceedingBytesToIgnore
                             + " preceding byte(s) before sync.", StatusMessageType.LOG);
@@ -2719,7 +2762,6 @@ namespace Communication
             if (success)
             {
                 readByte = tempData[0];
-
                 if (sendComp)
                 {
                     //send the complement ack
@@ -3465,7 +3507,17 @@ namespace Communication
 
                 if (slowInitSuccess)
                 {
-                    DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " succeeded.", StatusMessageType.USER);
+                    bool openPortKwp1281 = (mCommunicationDevice is OpenPortCommunicationDevice)
+                        && SlowInitNeedsSecondWake(keyByte1, keyByte2);
+                    if (openPortKwp1281 && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
+                    {
+                        KWP1281RunShortSession();
+                    }
+
+                    if (!openPortKwp1281)
+                    {
+                        DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " succeeded.", StatusMessageType.USER);
+                    }
 
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
@@ -3475,9 +3527,12 @@ namespace Communication
                     if (SlowInitNeedsSecondWake(keyByte1, keyByte2)
                         && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
                     {
-                        DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
-                        DisplayStatusMessage("Reading the KWP1281 greeting.", StatusMessageType.PROGRESS);
-                        KWP1281RunShortSession();
+                        if (!openPortKwp1281)
+                        {
+                            DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
+                            DisplayStatusMessage("Reading the KWP1281 greeting.", StatusMessageType.PROGRESS);
+                            KWP1281RunShortSession();
+                        }
 
                         //wait additional time to give the ECU time to switch to KWP2000
                         watch.Reset(); watch.Start();
@@ -3502,6 +3557,15 @@ namespace Communication
 
                 if (slowInitSuccess)
                 {
+                    bool openPortHeld = (mCommunicationDevice is OpenPortCommunicationDevice)
+                        && SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2);
+                    KWP1281Block greeting = null;
+                    bool greetingOk = false;
+                    if (openPortHeld)
+                    {
+                        greetingOk = KWP1281ReadBlock(out greeting);
+                    }
+
                     SetCommunicationPhysicalAddressAndKeyBytes(mConnectAddress, keyByte1, keyByte2);
 
                     // A 9600 wake, or a second wake that stayed KWP1281.
@@ -3515,8 +3579,10 @@ namespace Communication
                         // timeout on some wakes. The driver reports no framing error. Key byte 0x01 still arrives,
                         // so this is not a large baud miss. One more address recovers some of these. A second miss fails.
                         // FTDI at the same clock does not miss.
-                        KWP1281Block greeting;
-                        bool greetingOk = KWP1281ReadBlock(out greeting);
+                        if (!openPortHeld)
+                        {
+                            greetingOk = KWP1281ReadBlock(out greeting);
+                        }
                         DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " stayed KWP1281.", StatusMessageType.LOG);
                         if (!greetingOk && (mKwp1281ByteFailure == Kwp1281NoByte))
                         {
@@ -3657,7 +3723,37 @@ namespace Communication
 
                     byte[] startCommMessageDataBytes = startCommMessage.GetMessageDataBytes(this);
 
-                    if (mCommunicationDevice.SetBreak(false))//let the line return to normal high state
+                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                    {
+                        watch.Start();
+                        long overshootMs = WaitUntilElapsedMs(watch, idleWaitMS);
+                        if (openPort.FastInitRequest(startCommMessageDataBytes, out byte[] fastReply))
+                        {
+                            openPort.InjectRx(fastReply);
+                            NoteOpenPortFastInitSent(startCommMessageDataBytes);
+                            mFastInitRequestSentWatch.Restart();
+                            waitingForConnect = true;
+                        }
+                        else if (openPort.FastInitPulse())
+                        {
+                            if (TransmitMessage(startCommMessageDataBytes, false, 1))
+                            {
+                                mFastInitRequestSentWatch.Restart();
+                                waitingForConnect = true;
+                            }
+                            else
+                            {
+                                DisplayStatusMessage("Failed to write connection message to OpenPort.", StatusMessageType.LOG);
+                            }
+                        }
+                        else
+                        {
+                            DisplayStatusMessage("OpenPort fast init pulse failed.", StatusMessageType.LOG);
+                        }
+
+                        LogWaitUntilOvershoot("fast-init-idle", idleWaitMS, overshootMs);
+                    }
+                    else if (mCommunicationDevice.SetBreak(false))//let the line return to normal high state
                     {
                         watch.Start();
                         long overshootMs = WaitUntilElapsedMs(watch, idleWaitMS);
@@ -4638,7 +4734,7 @@ namespace Communication
                 currentP4TesterInterByteTimeMinMs = P4TesterInterByteTimeMinMsWhenConnecting;
             }
 
-            if (currentP4TesterInterByteTimeMinMs > 0)
+            if ((currentP4TesterInterByteTimeMinMs > 0) && !(mCommunicationDevice is OpenPortCommunicationDevice))
             {
                 LogKWP2000Performance("TransmitBytes WriteStartWithInterByteTime " + currentP4TesterInterByteTimeMinMs);
 
@@ -4686,6 +4782,19 @@ namespace Communication
             }
 
             return totalNumBytesWritten;
+        }
+
+        private void NoteOpenPortFastInitSent(byte[] startBytes)
+        {
+            mCurrentMessageSentProperly = (startBytes != null) && (startBytes.Length > 0);
+            if (mCurrentMessageSentProperly)
+            {
+                mP3TesterRequestTimeOut.Reset();
+                mP3TesterRequestTimeOut.Start();
+                mP2ECUResponseMaxTimeCurrent = CurrentTimingParameters.P2ECUResponseTimeMaxMs;
+                mP2ECUResponseTimeOut.Reset();
+                mP2ECUResponseTimeOut.Start();
+            }
         }
 
         protected bool IsOutstandingEcho()
