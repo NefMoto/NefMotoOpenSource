@@ -3929,6 +3929,8 @@ namespace Communication
 
             while ((ConnectionStatus != ConnectionStatusType.Disconnected) || (mNumConnectionAttemptsRemaining > 0))
             {
+                bool ch340ReadWait = false;
+
                 lock (mCommunicationDevice)
                 {
                     if (mFirstWakeFlashWakeRequested)
@@ -3996,7 +3998,8 @@ namespace Communication
                     long p1TimeAtLastRead = mP1ECUResponseInterByteTimeOut.IsRunning ? mP1ECUResponseInterByteTimeOut.ElapsedMilliseconds : 0;
 
                     uint numBytesToReceive = 0;
-                    bool success = mCommunicationDevice.GetRxBytesAvailable(ref numBytesToReceive, 4);
+                    bool success = mCommunicationDevice.GetRxBytesAvailable(ref numBytesToReceive, 4)
+                        && PullCh340Rx(ref numBytesToReceive, pullEvenIfIdle: false);
 
                     LogKWP2000Performance("Checked read queue, " + numBytesToReceive + " bytes in queue");
 
@@ -4224,6 +4227,10 @@ namespace Communication
                         }
                     }
                     #endregion
+
+                    ch340ReadWait = (mCommunicationDevice != null)
+                        && (mCommunicationDevice.Type == DeviceType.CH340)
+                        && (IsOutstandingEcho() || IsExpectingResponses());
                 }
 
                 #region HandleDisconnectionTimeOut
@@ -4249,9 +4256,10 @@ namespace Communication
                 }
 
                 // Idle wait is a real 2 ms. Thread.Sleep(2) is a Windows tick (~16 ms).
+                // A CH340 pending Read is the wait while an echo or reply is outstanding.
                 uint rxWaiting = 0;
                 bool haveRx = (mCommunicationDevice != null) && mCommunicationDevice.GetRxBytesAvailable(ref rxWaiting, 1) && (rxWaiting > 0);
-                if (!haveRx)
+                if (!haveRx && !ch340ReadWait)
                 {
                     Stopwatch idleWait = Stopwatch.StartNew();
                     WaitUntilElapsedMs(idleWait, 2);
@@ -4477,7 +4485,13 @@ namespace Communication
 
                 if (checkForBytesPendingReceive)
                 {
-                    success &= mCommunicationDevice.GetRxBytesAvailable(ref bytesInReceiveQueue, 4);
+                    success &= mCommunicationDevice.GetRxBytesAvailable(ref bytesInReceiveQueue, 4)
+                        && PullCh340Rx(ref bytesInReceiveQueue, pullEvenIfIdle: true);
+
+                    if (success && (mNumBytesInReceiveBuffer > 0) && (bytesInReceiveQueue == 0))
+                    {
+                        bytesInReceiveQueue = mNumBytesInReceiveBuffer;
+                    }
                 }
 
                 if (success)
@@ -4802,6 +4816,21 @@ namespace Communication
         protected bool IsOutstandingEcho()
         {
             return (mOutstandingEchoBytes != null) || (mNumPreceedingEchoBytesToIgnore > 0);
+        }
+
+        // CH340 BytesToRead stays 0 until a Read is pending.
+        bool PullCh340Rx(ref uint avail, bool pullEvenIfIdle)
+        {
+            if ((avail > 0)
+                || (mCommunicationDevice == null)
+                || (mCommunicationDevice.Type != DeviceType.CH340)
+                || !(pullEvenIfIdle || IsOutstandingEcho() || IsExpectingResponses()))
+            {
+                return true;
+            }
+
+            ReadAndAppendToReceiveBuffer(1);
+            return mCommunicationDevice.GetRxBytesAvailable(ref avail, 4);
         }
 
         //the most we can do in this function is keep reading until we match the first byte, but is possible the first byte is corrupt, so we can't really do that either
