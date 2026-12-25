@@ -2155,6 +2155,7 @@ namespace Communication
                 block.mWasErased = false;
                 block.mFlashComplete = false;
                 block.mFlashSuccessful = false;
+                block.mSkippedMatching = false;
                 block.mNumFlashAttempts = 0;
                 block.mNumBytesFlashed = 0;
 
@@ -2198,6 +2199,7 @@ namespace Communication
                 block.mWasErased = false;
                 block.mFlashComplete = false;
                 block.mFlashSuccessful = false;
+                block.mSkippedMatching = false;
                 block.mNumFlashAttempts = 0;
                 block.mNumBytesFlashed = 0;
             }
@@ -2239,13 +2241,30 @@ namespace Communication
                 int numSuccessFullyFlashedSectors = 0;
                 foreach (var block in mFlashBlockList)
                 {
-                    if (block.mFlashSuccessful && block.mFlashComplete)
+                    if (block.mFlashSuccessful && block.mFlashComplete && !block.mSkippedMatching)
                     {
                         numSuccessFullyFlashedSectors++;
                     }
                 }
 
                 return numSuccessFullyFlashedSectors;
+            }
+        }
+
+        public int NumSkippedMatchingSectors
+        {
+            get
+            {
+                int numSkippedMatchingSectors = 0;
+                foreach (var block in mFlashBlockList)
+                {
+                    if (block.mSkippedMatching)
+                    {
+                        numSkippedMatchingSectors++;
+                    }
+                }
+
+                return numSkippedMatchingSectors;
             }
         }
 
@@ -2613,6 +2632,7 @@ namespace Communication
 
                                     mCurrentBlock.mFlashComplete = true;
                                     mCurrentBlock.mFlashSuccessful = true;
+                                    mCurrentBlock.mSkippedMatching = true;
                                     mState = FlashingState.FinishedBlock;
                                 }
                                 else
@@ -3451,6 +3471,7 @@ namespace Communication
             public bool mWasErased;
             public bool mFlashComplete;
             public bool mFlashSuccessful;
+            public bool mSkippedMatching;
             public int mNumFlashAttempts;
             public uint mNumBytesFlashed;
         }

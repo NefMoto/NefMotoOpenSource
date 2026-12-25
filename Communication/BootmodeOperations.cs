@@ -561,11 +561,13 @@ namespace Communication
 
         public int NumSectors { get { return mTotalSectors; } }
         public int NumSuccessfullyFlashedSectors { get { return mNumSuccessfullyFlashedSectors; } }
+        public int NumSkippedMatchingSectors { get { return mNumSkippedMatchingSectors; } }
 
         protected override void ResetOperation()
         {
             mState = WritingState.Start;
             mNumSuccessfullyFlashedSectors = 0;
+            mNumSkippedMatchingSectors = 0;
             mBytesWritten = 0;
         }
 
@@ -671,7 +673,7 @@ namespace Communication
                             CommInterface.DisplayStatusMessage($"Checksum matches, skipping erase of sector {sectorIndex}.", StatusMessageType.PROGRESS);
                             mBytesWritten += sectorSize;
                             UpdateProgress();
-                            mNumSuccessfullyFlashedSectors++;
+                            mNumSkippedMatchingSectors++;
                             sectorOffset += sectorSize;
                             continue;
                         }
@@ -785,6 +787,7 @@ namespace Communication
         private uint mTotalBytesToWrite;
         private uint mBytesWritten;
         private int mNumSuccessfullyFlashedSectors;
+        private int mNumSkippedMatchingSectors;
         private BootmodeNopCommunicationAction mNOPAction;
     }
 

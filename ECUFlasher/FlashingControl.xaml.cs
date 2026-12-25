@@ -2292,9 +2292,7 @@ namespace ECUFlasher
             {
                 if (success)
                 {
-                    int numSectors = bootmodeWrite.NumSectors;
-                    int numSuccessfullyFlashedSectors = bootmodeWrite.NumSuccessfullyFlashedSectors;
-                    statusMesage = "Writing ECU flash memory succeeded. Wrote " + numSuccessfullyFlashedSectors + " of " + numSectors + " sectors in flash memory.";
+                    statusMesage = FlashWriteResult.SuccessMessage(bootmodeWrite.NumSuccessfullyFlashedSectors, bootmodeWrite.NumSectors, bootmodeWrite.NumSkippedMatchingSectors);
                 }
                 else
                 {
@@ -2306,10 +2304,7 @@ namespace ECUFlasher
             var writeOperation = (WriteExternalFlashOperation)operation;
             if (success)
             {
-                int numSectors = writeOperation.NumSectors;
-                int numSuccessfullyFlashedSectors = writeOperation.NumSuccessfullyFlashedSectors;
-
-                statusMesage = "Writing ECU flash memory succeeded. Wrote " + numSuccessfullyFlashedSectors + " of " + numSectors + " sectors in flash memory."
+                statusMesage = FlashWriteResult.SuccessMessage(writeOperation.NumSuccessfullyFlashedSectors, writeOperation.NumSectors, writeOperation.NumSkippedMatchingSectors)
                     + "\n" + KWP2000RamProgramIdent.WriteSuccessAdvice;
             }
             else

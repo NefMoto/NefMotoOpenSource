@@ -2070,7 +2070,7 @@ namespace Ecuflash
         {
             if (success)
             {
-                return "Writing ECU flash memory succeeded. Wrote " + write.NumSuccessfullyFlashedSectors + " of " + write.NumSectors + " sectors in flash memory."
+                return FlashWriteResult.SuccessMessage(write.NumSuccessfullyFlashedSectors, write.NumSectors, write.NumSkippedMatchingSectors)
                     + "\n" + KWP2000RamProgramIdent.WriteSuccessAdvice;
             }
 
@@ -2088,7 +2088,7 @@ namespace Ecuflash
         {
             if (success)
             {
-                return "Writing ECU flash memory succeeded. Wrote " + write.NumSuccessfullyFlashedSectors + " of " + write.NumSectors + " sectors in flash memory.";
+                return FlashWriteResult.SuccessMessage(write.NumSuccessfullyFlashedSectors, write.NumSectors, write.NumSkippedMatchingSectors);
             }
 
             return "Writing ECU flash memory failed.";

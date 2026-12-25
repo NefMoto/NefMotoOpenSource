@@ -60,7 +60,7 @@ For KWP on a CH340, see [CH340 OK?](troubleshooting.md#faq). The limits above ar
 Unlike KWP, flash type and layout comes directly from the flash chip ID. Hover the layout combo for the base address, size, and sector count. If detection fails, it says **Flash type not detected**.
 
 - **Full Read Flash** and **Full Write Flash** transfer the whole chip
-- **Diff Read Flash** and **Diff Write Flash** skip a sector whose checksum already matches the loaded file
+- **Diff Read Flash** and **Diff Write Flash** skip a sector whose checksum already matches the loaded file. A successful Diff Write reports how many sectors were written and how many matching sectors were skipped
 - **Verify Checksums** compares each sector with the loaded file and does not save a file. The command line equivalent is `ecuflash bootmode verify <FILENAME>`.
 - **Verify Write**, when checked, checksums each sector after it is programmed. A matching sector is still skipped before erase
 - **Verify Read**, when checked, checksums each sector after it is read

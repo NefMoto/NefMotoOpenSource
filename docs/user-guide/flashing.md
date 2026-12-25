@@ -48,7 +48,7 @@ A match is strong evidence of a mirror, not proof of the chip size. A mismatch u
 ## Write
 
 - **Full Write Flash** writes every sector in the layout
-- **Diff Write Flash** writes sectors whose checksum does not match the file. It is greyed out for an M3.8.x/M5.9.2 file. A full match skips every sector and leaves the connection open. A write that erases a sector disconnects at the end
+- **Diff Write Flash** writes sectors whose checksum does not match the file. It is greyed out for an M3.8.x/M5.9.2 file. A full match skips every sector and leaves the connection open. A write that erases a sector disconnects at the end. A successful Diff Write reports how many sectors were written and how many matching sectors were skipped
 - **Verify Write** is on by default. KWP reads the sector back. Boot mode checksums it on the ECU. A matching boot-mode sector is still skipped before erase
 - **Verify Read** is on by default. On a bottom-boot KWP read it checksums every sector. Unchecked, that read checksums only sectors 0-3, and a boot-mode read does not checksum. The box is off when sector 0 is not 16 KB
 
