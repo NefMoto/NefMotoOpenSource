@@ -112,6 +112,8 @@ namespace Communication
     /// SetInTransferSize is USB device-specific (FTDI only, not in interface): 64 bytes min, multiple of 64.</para>
     /// <para><b>Adding a new cable type:</b> Implement this interface, add DeviceInfo subclass and DeviceType,
     /// extend DeviceManager.EnumerateAllDevices() and CreateDevice().</para>
+    /// <para><b>DeviceType:</b> Protocol and session code ask the cable capability members.
+    /// DeviceType is identity: logs, usb list, enumeration, factory, and preferences.</para>
     /// </remarks>
     public interface ICommunicationDevice
     {
@@ -121,7 +123,8 @@ namespace Communication
         bool IsOpen { get; }
 
         /// <summary>
-        /// Gets the device type (FTDI, CH340, etc.)
+        /// Gets the device type (FTDI, CH340, etc.). Identity only: logs, usb list,
+        /// enumeration, factory, and preferences. Protocol code uses the capability members.
         /// </summary>
         DeviceType Type { get; }
 
@@ -284,6 +287,24 @@ namespace Communication
         /// <param name="timeoutMs">Maximum wait in milliseconds</param>
         /// <returns>True if TX queue drained within timeout</returns>
         bool WaitForTransmitDrain(uint timeoutMs);
+
+        // Cable capabilities. Protocol and session code use these instead of DeviceType.
+        bool ConsumesTransmitEcho { get; }
+        bool NeedsDumbModeEcho { get; }
+        bool RxQueueNeedsPendingRead { get; }
+        int MaxTxBytesBeforeEchoDrain { get; }
+        bool HostAppliesP4InterByteDelay { get; }
+        bool FirmwareOwnsSlowInitHandshake { get; }
+        bool FirmwareOwnsFastInit { get; }
+
+        bool PrepareKlineWake();
+        bool PrepareBootmodeLines();
+        bool EnableTransmitEcho();
+        bool FirmwareSlowInit(byte address, out byte keyByte1, out byte keyByte2);
+        bool TrySlowInitAddressFallback(byte connectAddress, DataBits dataBits, Parity parity, uint restoreBaud, bool consumeEcho, out uint precedingBytesToIgnore);
+        bool FastInitRequest(byte[] request, out byte[] response);
+        bool FastInitPulse();
+        void InjectRx(byte[] data);
     }
 }
 

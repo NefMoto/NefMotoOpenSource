@@ -386,6 +386,32 @@ namespace Communication
             return IsOpen;
         }
 
+        public bool ConsumesTransmitEcho { get { return false; } }
+        public bool NeedsDumbModeEcho { get { return false; } }
+        public bool RxQueueNeedsPendingRead { get { return false; } }
+        public int MaxTxBytesBeforeEchoDrain { get { return 0; } }
+        public bool HostAppliesP4InterByteDelay { get { return false; } }
+        public bool FirmwareOwnsSlowInitHandshake { get { return true; } }
+        public bool FirmwareOwnsFastInit { get { return true; } }
+
+        public bool PrepareKlineWake() { return true; }
+
+        public bool PrepareBootmodeLines()
+        {
+            return SetDTR(true) && SetRTS(false);
+        }
+
+        public bool FirmwareSlowInit(byte address, out byte keyByte1, out byte keyByte2)
+        {
+            return FiveBaudInit(address, out keyByte1, out keyByte2);
+        }
+
+        public bool TrySlowInitAddressFallback(byte connectAddress, DataBits dataBits, Parity parity, uint restoreBaud, bool consumeEcho, out uint precedingBytesToIgnore)
+        {
+            precedingBytesToIgnore = 0;
+            return false;
+        }
+
         /// <summary>
         /// Firmware five-baud. Mode 0 sends ~KB2 and reads ~address. Key bytes come from arw.
         /// </summary>

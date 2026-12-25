@@ -491,24 +491,12 @@ namespace Communication
 
                         //setupSuccess &= mCommunicationDevice.InTransferSize(64 * ((MAX_MESSAGE_SIZE / 64) + 1) * 10);//64 bytes is min, must be multiple of 64 (this size includes a few bytes of USB header overhead)
                         setupSuccess &= mCommunicationDevice.SetTimeouts(FTDIDeviceReadTimeOutMs, FTDIDeviceWriteTimeOutMs);
-                        // CH340/KKL cables need DTR=0,RTS=0 (matches Python SetAdapterKKL); FTDI uses DTR=1 for self-powered
-                        if (mCommunicationDevice.Type == DeviceType.CH340)
-                        {
-                            setupSuccess &= Ch340CommunicationDevice.ApplyKklDtrPulse(mCommunicationDevice);
-                        }
-                        else
-                        {
-                            setupSuccess &= mCommunicationDevice.SetDTR(true);
-                            setupSuccess &= mCommunicationDevice.SetRTS(false);
-                        }
+                        setupSuccess &= mCommunicationDevice.PrepareBootmodeLines();
                         setupSuccess &= mCommunicationDevice.SetBreak(false);//set to high idle state
                         // SetBitMode is FTDI-specific (bit-bang mode), optional for other devices like CH340
                         mCommunicationDevice.SetBitMode(0xFF, BitMode.Reset); // Don't fail if not supported
                         setupSuccess &= mCommunicationDevice.SetBaudRate(baudRate);
-                        if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
-                        {
-                            setupSuccess &= openPort.EnableTransmitEcho();
-                        }
+                        setupSuccess &= mCommunicationDevice.EnableTransmitEcho();
 
                         setupSuccess &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
 

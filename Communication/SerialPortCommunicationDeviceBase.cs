@@ -20,9 +20,11 @@ Contact by Email: tony@nefariousmotorsports.com
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO.Ports;
 using System.Management;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Shared;
 #pragma warning disable CA1416 // Validate platform compatibility - This is Windows-only code
 
@@ -317,6 +319,136 @@ namespace Communication
             }
 
             return Win32SerialTransmitDrain.TryWaitForTxEmpty(_serialPort, timeoutMs);
+        }
+
+        bool IsCh340 { get { return Type == DeviceType.CH340; } }
+
+        public bool ConsumesTransmitEcho { get { return true; } }
+        public bool NeedsDumbModeEcho { get { return true; } }
+        public bool RxQueueNeedsPendingRead { get { return IsCh340; } }
+        public int MaxTxBytesBeforeEchoDrain { get { return IsCh340 ? 16 : 0; } }
+        public bool HostAppliesP4InterByteDelay { get { return true; } }
+        public bool FirmwareOwnsSlowInitHandshake { get { return false; } }
+        public bool FirmwareOwnsFastInit { get { return false; } }
+
+        public bool PrepareKlineWake()
+        {
+            if (!IsCh340)
+            {
+                return true;
+            }
+
+            return Ch340CommunicationDevice.ApplyKklDtrPulse(this)
+                && Ch340CommunicationDevice.RestoreKwp2000ControlLines(this);
+        }
+
+        public bool PrepareBootmodeLines()
+        {
+            if (IsCh340)
+            {
+                return Ch340CommunicationDevice.ApplyKklDtrPulse(this);
+            }
+
+            return SetDTR(true) && SetRTS(false);
+        }
+
+        public bool EnableTransmitEcho() { return true; }
+
+        public bool FirmwareSlowInit(byte address, out byte keyByte1, out byte keyByte2)
+        {
+            keyByte1 = 0;
+            keyByte2 = 0;
+            return false;
+        }
+
+        public bool TrySlowInitAddressFallback(byte connectAddress, DataBits dataBits, Parity parity, uint restoreBaud, bool consumeEcho, out uint precedingBytesToIgnore)
+        {
+            precedingBytesToIgnore = 0;
+            if (!IsCh340 || !CheckIsOpen())
+            {
+                return false;
+            }
+
+            uint[] baudCandidates = { 5, 50, 46, 75, 110 };
+            Log("Sending slow init address byte (CH340 low-baud UART)");
+
+            foreach (uint baud in baudCandidates)
+            {
+                bool success = SetDataCharacteristics(dataBits, StopBits.Bits1, parity) && SetBaudRate(baud);
+                if (!success)
+                {
+                    continue;
+                }
+
+                uint numFrameBits = (dataBits == DataBits.Bits7) ? 9u : 10u;
+                if (parity != Parity.None)
+                {
+                    numFrameBits++;
+                }
+
+                uint frameTimeMs = (uint)((numFrameBits * 1000UL) / baud) + 50;
+                uint writeTimeoutMs = frameTimeMs * 2;
+                success = SetTimeouts(1, writeTimeoutMs) && Purge(PurgeType.RX | PurgeType.TX);
+                if (!success)
+                {
+                    continue;
+                }
+
+                byte[] address = { connectAddress };
+                uint numBytesWritten = 0;
+                success = Write(address, address.Length, ref numBytesWritten, writeTimeoutMs) && (numBytesWritten == address.Length);
+                if (!success)
+                {
+                    continue;
+                }
+
+                Stopwatch watch = Stopwatch.StartNew();
+                if (!WaitForTransmitDrain(writeTimeoutMs))
+                {
+                    continue;
+                }
+
+                long remainingMs = frameTimeMs - watch.ElapsedMilliseconds;
+                if (remainingMs > 16)
+                {
+                    Thread.Sleep((int)(remainingMs - 16));
+                }
+
+                while (watch.ElapsedMilliseconds < frameTimeMs)
+                {
+                }
+
+                success = WaitForTransmitDrain(500) && SetBaudRate(restoreBaud)
+                    && SetDataCharacteristics(DataBits.Bits8, StopBits.Bits1, Parity.None);
+                if (success)
+                {
+                    if (consumeEcho)
+                    {
+                        precedingBytesToIgnore = 1;
+                    }
+
+                    Log("CH340 slow init address sent at " + baud + " baud.");
+                    return true;
+                }
+            }
+
+            Log("Failed to send CH340 slow init address (no acceptable baud rate).");
+            return false;
+        }
+
+        public bool FastInitRequest(byte[] request, out byte[] response)
+        {
+            response = Array.Empty<byte>();
+            return false;
+        }
+
+        public bool FastInitPulse() { return false; }
+
+        public void InjectRx(byte[] data) { }
+
+        static void Log(string message)
+        {
+            DeviceManager.LogMessage?.Invoke(message, StatusMessageType.LOG);
         }
 
         private static bool UsePosixSerial()

@@ -402,7 +402,7 @@ namespace Communication
 
                     if (setupSuccess)
                     {
-                        if (!ShouldVerifyDumbMode || (mCommunicationDevice.Type == DeviceType.OpenPort))
+                        if (!ShouldVerifyDumbMode || !mCommunicationDevice.NeedsDumbModeEcho)
                         {
                             success = true;
                         }
@@ -1015,14 +1015,10 @@ namespace Communication
             bool any = false;
             try
             {
-                if (mCommunicationDevice.Type == DeviceType.CH340)
+                if (!mCommunicationDevice.PrepareKlineWake())
                 {
-                    if (!Ch340CommunicationDevice.ApplyKklDtrPulse(mCommunicationDevice)
-                        || !Ch340CommunicationDevice.RestoreKwp2000ControlLines(mCommunicationDevice))
-                    {
-                        DisplayStatusMessage("Address 0x33: CH340 KKL DTR setup failed.", StatusMessageType.LOG);
-                        return true;
-                    }
+                    DisplayStatusMessage("Address 0x33: K-line wake setup failed.", StatusMessageType.LOG);
+                    return true;
                 }
 
                 byte keyByte1;
@@ -1095,10 +1091,7 @@ namespace Communication
             mCommunicationDevice.SetBitMode(0xFF, BitMode.Reset);
             setup &= mCommunicationDevice.SetBaudRate(DEFAULT_COMMUNICATION_BAUD_RATE);
             setup &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
-            if (mCommunicationDevice.Type == DeviceType.OpenPort)
-            {
-                mConsumeTransmitEcho = false;
-            }
+            mConsumeTransmitEcho = mCommunicationDevice.ConsumesTransmitEcho;
 
             if (!setup)
             {
@@ -1266,18 +1259,18 @@ namespace Communication
                     SendMessage(start);
                     byte[] startBytes = start.GetMessageDataBytes(this);
 
-                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                    if (mCommunicationDevice.FirmwareOwnsFastInit)
                     {
-                        if (openPort.FastInitRequest(startBytes, out byte[] fastReply))
+                        if (mCommunicationDevice.FastInitRequest(startBytes, out byte[] fastReply))
                         {
-                            openPort.InjectRx(fastReply);
-                            NoteOpenPortFastInitSent(startBytes);
+                            mCommunicationDevice.InjectRx(fastReply);
+                            NoteFirmwareFastInitSent(startBytes);
                             mFirstWakeFlashFastStartMessage = start;
                             mFirstWakeFlashStartSent = true;
                             mConnectAddress = target;
                             sent = true;
                         }
-                        else if (openPort.FastInitPulse() && TransmitMessage(startBytes, false, 1))
+                        else if (mCommunicationDevice.FastInitPulse() && TransmitMessage(startBytes, false, 1))
                         {
                             mFirstWakeFlashFastStartMessage = start;
                             mFirstWakeFlashStartSent = true;
@@ -1483,7 +1476,7 @@ namespace Communication
         protected bool mReceiveBufferIsDirty = false;
         protected uint mNumPreceedingEchoBytesToIgnore = 0;
         protected byte[] mOutstandingEchoBytes = null;
-        protected bool mCh340EchoMismatch = false;
+        protected bool mEchoSliceMismatch = false;
 
         //data for message pending send
         protected Queue<KWP2000Message> mMessagesPendingSend;
@@ -2103,130 +2096,6 @@ namespace Communication
             return success;
         }
 
-        /// <summary>
-        /// CH340 slow init fallback: send the address as a UART frame at low baud (ISO 9141 style).
-        /// Used only when <see cref="SendSlowInitAddress_UsingBreak"/> fails; rarely succeeds on ME7 bench.
-        /// </summary>
-        protected bool SendSlowInitAddress_CH340_UsingLowBaudUart(byte connectAddress, SlowInitDataBits numDataBits, SlowInitParity parity, out uint numPreceedingBytesToIgnore)
-        {
-            bool success = false;
-            numPreceedingBytesToIgnore = 0;
-
-            if (mCommunicationDevice == null)
-            {
-                return false;
-            }
-
-            DataBits dataBits = numDataBits == SlowInitDataBits.Seven ? DataBits.Bits7 : DataBits.Bits8;
-            Parity lineParity = Parity.None;
-            if (parity == SlowInitParity.Odd)
-            {
-                lineParity = Parity.Odd;
-            }
-            else if (parity == SlowInitParity.Even)
-            {
-                lineParity = Parity.Even;
-            }
-
-            // Try true 5 baud first; CH340/WCH drivers often reject it and accept ~46–110 instead.
-            uint[] baudCandidates = { 5, 50, 46, 75, 110 };
-
-            lock (mCommunicationDevice)
-            {
-                DisplayStatusMessage("Sending slow init address byte (CH340 low-baud UART)", StatusMessageType.DEV);
-                DisplayStatusMessage("CH340 slow init address send: 0x" + connectAddress.ToString("X2") + " "
-                    + (int)numDataBits + SlowInitParityLabel(parity).Substring(0, 1) + "1, "
-                    + "baud candidates: " + string.Join(", ", baudCandidates) + ".", StatusMessageType.LOG);
-
-                foreach (uint baud in baudCandidates)
-                {
-                    success = true;
-                    success &= mCommunicationDevice.SetDataCharacteristics(dataBits, StopBits.Bits1, lineParity);
-                    if (!success)
-                    {
-                        DisplayStatusMessage("CH340 slow init: SetDataCharacteristics failed at " + baud + " baud.", StatusMessageType.LOG);
-                        continue;
-                    }
-
-                    success &= mCommunicationDevice.SetBaudRate(baud);
-                    if (!success)
-                    {
-                        DisplayStatusMessage("CH340 slow init: SetBaudRate(" + baud + ") rejected by driver.", StatusMessageType.LOG);
-                        continue;
-                    }
-
-                    uint numFrameBits = (uint)numDataBits + 2;//start + stop
-                    if (parity != SlowInitParity.None)
-                    {
-                        numFrameBits++;
-                    }
-
-                    uint frameTimeMs = (uint)((numFrameBits * 1000UL) / baud) + 50;
-                    uint writeTimeoutMs = frameTimeMs * 2;
-
-                    DisplayStatusMessage("CH340 slow init trying " + baud + " baud: "
-                        + numFrameBits + " frame bits, frame ~" + frameTimeMs + " ms.", StatusMessageType.LOG);
-
-                    success &= mCommunicationDevice.SetTimeouts(1, writeTimeoutMs);
-                    success &= mCommunicationDevice.Purge(PurgeType.RX | PurgeType.TX);
-                    if (!success)
-                    {
-                        DisplayStatusMessage("CH340 slow init: SetTimeouts/Purge failed at " + baud + " baud.", StatusMessageType.LOG);
-                        continue;
-                    }
-
-                    byte[] address = { connectAddress };
-                    uint numBytesWritten = 0;
-                    success &= mCommunicationDevice.Write(address, address.Length, ref numBytesWritten, writeTimeoutMs)
-                        && (numBytesWritten == address.Length);
-                    if (!success)
-                    {
-                        DisplayStatusMessage("CH340 slow init: Write(0x" + connectAddress.ToString("X2") + ") failed at "
-                            + baud + " baud (wrote " + numBytesWritten + " byte(s)).", StatusMessageType.LOG);
-                        continue;
-                    }
-
-                    Stopwatch watch = Stopwatch.StartNew();
-                    if (!WaitForDeviceTransmitDrain(writeTimeoutMs))
-                    {
-                        DisplayStatusMessage("CH340 slow init: TX drain timed out after "
-                            + watch.ElapsedMilliseconds + " ms at " + baud + " baud.", StatusMessageType.LOG);
-                        continue;
-                    }
-
-                    long overshootMs = WaitUntilElapsedMs(watch, frameTimeMs);
-
-                    success &= WaitForDeviceTransmitDrain(SLOW_INIT_TX_DRAIN_TIMEOUT_MS);
-                    success &= mCommunicationDevice.SetBaudRate(DEFAULT_COMMUNICATION_BAUD_RATE);
-                    success &= mCommunicationDevice.SetDataCharacteristics(DataBits.Bits8, StopBits.Bits1, Parity.None);
-
-                    LogWaitUntilOvershoot("ch340-frame", frameTimeMs, overshootMs);
-
-                    if (success)
-                    {
-                        if (mConsumeTransmitEcho)
-                        {
-                            numPreceedingBytesToIgnore = 1;
-                            DisplayStatusMessage("CH340 slow init: expecting 1 dumb-echo byte (address 0x"
-                                + connectAddress.ToString("X2") + ") before ECU sync.", StatusMessageType.LOG);
-                        }
-
-                        DisplayStatusMessage("CH340 slow init address sent at " + baud + " baud in "
-                            + watch.ElapsedMilliseconds + " ms (frame wait " + frameTimeMs + " ms).", StatusMessageType.LOG);
-                        LogSlowInitRxQueue("after address send at " + baud + " baud");
-                        return true;
-                    }
-
-                    DisplayStatusMessage("CH340 slow init: restore to " + DEFAULT_COMMUNICATION_BAUD_RATE + " baud failed after send at "
-                        + baud + " baud.", StatusMessageType.LOG);
-                }
-
-                DisplayStatusMessage("Failed to send CH340 slow init address (no acceptable baud rate).", StatusMessageType.LOG);
-            }
-
-            return false;
-        }
-
         // One byte, or nothing when the window ends. A 0-byte FTDI read is not the end of the window.
         // CH340 waits for the byte or the time remaining, then returns.
         bool ReadOneByteWithin(byte[] dest, uint timeoutMs, out uint got)
@@ -2581,7 +2450,7 @@ namespace Communication
                 {
                     uint numPreceedingBytesToIgnore = 0;
 
-                    string addressSendPath = (mCommunicationDevice is OpenPortCommunicationDevice) ? "OpenPort atw" : "break-toggle";
+                    string addressSendPath = mCommunicationDevice.FirmwareOwnsSlowInitHandshake ? "firmware" : "break-toggle";
                     DisplayStatusMessage("Slow init SendSlowInit: device=" + mCommunicationDevice.Type
                         + ", path=" + addressSendPath
                         + ", address=0x" + connectAddress.ToString("X2")
@@ -2589,10 +2458,9 @@ namespace Communication
                         + ", post-address baud=" + currentBaudRate + ".", StatusMessageType.LOG);
 
                     bool sentSlowInitAddress;
-                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                    if (mCommunicationDevice.FirmwareOwnsSlowInitHandshake)
                     {
-                        addressSendPath = "OpenPort atw";
-                        sentSlowInitAddress = openPort.FiveBaudInit(connectAddress, out byte openKb1, out byte openKb2);
+                        sentSlowInitAddress = mCommunicationDevice.FirmwareSlowInit(connectAddress, out byte openKb1, out byte openKb2);
                         if (sentSlowInitAddress)
                         {
                             keyByte1 = (byte)(openKb1 & 0x7F);
@@ -2604,11 +2472,24 @@ namespace Communication
                     else
                     {
                         sentSlowInitAddress = SendSlowInitAddress_UsingBreak(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore, reportPercent);
-                        if (!sentSlowInitAddress && (mCommunicationDevice.Type == DeviceType.CH340))
+                        if (!sentSlowInitAddress)
                         {
-                            DisplayStatusMessage("CH340 slow init: break-toggle send failed, trying low-baud UART.", StatusMessageType.LOG);
-                            addressSendPath = "CH340 low-baud UART";
-                            sentSlowInitAddress = SendSlowInitAddress_CH340_UsingLowBaudUart(connectAddress, numDataBits, parity, out numPreceedingBytesToIgnore);
+                            DataBits dataBits = (numDataBits == SlowInitDataBits.Seven) ? DataBits.Bits7 : DataBits.Bits8;
+                            Parity lineParity = Parity.None;
+                            if (parity == SlowInitParity.Odd)
+                            {
+                                lineParity = Parity.Odd;
+                            }
+                            else if (parity == SlowInitParity.Even)
+                            {
+                                lineParity = Parity.Even;
+                            }
+
+                            sentSlowInitAddress = mCommunicationDevice.TrySlowInitAddressFallback(connectAddress, dataBits, lineParity, DEFAULT_COMMUNICATION_BAUD_RATE, mConsumeTransmitEcho, out numPreceedingBytesToIgnore);
+                            if (sentSlowInitAddress)
+                            {
+                                addressSendPath = "low-baud UART";
+                            }
                         }
                     }
 
@@ -3471,16 +3352,11 @@ namespace Communication
 
             lock(mCommunicationDevice)
             {
-                if (mCommunicationDevice?.Type == DeviceType.CH340)
+                if (!mCommunicationDevice.PrepareKlineWake())
                 {
-                    DisplayStatusMessage("Slow init: applying CH340 KKL DTR pulse before address send.", StatusMessageType.LOG);
-                    if (!Ch340CommunicationDevice.ApplyKklDtrPulse(mCommunicationDevice)
-                        || !Ch340CommunicationDevice.RestoreKwp2000ControlLines(mCommunicationDevice))
-                    {
-                        mSlowInitFailure = "CH340 KKL DTR setup failed.";
-                        DisplayStatusMessage(mSlowInitFailure, StatusMessageType.PROGRESS);
-                        return false;
-                    }
+                    mSlowInitFailure = "K-line wake setup failed.";
+                    DisplayStatusMessage(mSlowInitFailure, StatusMessageType.PROGRESS);
+                    return false;
                 }
 
                 DisplayStatusMessage("Slow init connect: device=" + (mCommunicationDevice?.Type.ToString() ?? "?")
@@ -3507,14 +3383,14 @@ namespace Communication
 
                 if (slowInitSuccess)
                 {
-                    bool openPortKwp1281 = (mCommunicationDevice is OpenPortCommunicationDevice)
+                    bool firmwareKwp1281 = mCommunicationDevice.FirmwareOwnsSlowInitHandshake
                         && SlowInitNeedsSecondWake(keyByte1, keyByte2);
-                    if (openPortKwp1281 && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
+                    if (firmwareKwp1281 && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
                     {
                         KWP1281RunShortSession();
                     }
 
-                    if (!openPortKwp1281)
+                    if (!firmwareKwp1281)
                     {
                         DisplayStatusMessage("Slow init to 0x" + mConnectAddress.ToString("X2") + " succeeded.", StatusMessageType.USER);
                     }
@@ -3527,7 +3403,7 @@ namespace Communication
                     if (SlowInitNeedsSecondWake(keyByte1, keyByte2)
                         && (DiagnosticSessionBaudRate != (uint)KWP2000BaudRates.BAUD_9600))
                     {
-                        if (!openPortKwp1281)
+                        if (!firmwareKwp1281)
                         {
                             DisplayStatusMessage("Slow init: KWP1281 session detected (KB1=0x01 KB2=0x0A), running short KWP1281 session.", StatusMessageType.LOG);
                             DisplayStatusMessage("Reading the KWP1281 greeting.", StatusMessageType.PROGRESS);
@@ -3557,11 +3433,11 @@ namespace Communication
 
                 if (slowInitSuccess)
                 {
-                    bool openPortHeld = (mCommunicationDevice is OpenPortCommunicationDevice)
+                    bool firmwareHeld = mCommunicationDevice.FirmwareOwnsSlowInitHandshake
                         && SlowInitHoldsKwp1281(mConnectAddress, keyByte1, keyByte2);
                     KWP1281Block greeting = null;
                     bool greetingOk = false;
-                    if (openPortHeld)
+                    if (firmwareHeld)
                     {
                         greetingOk = KWP1281ReadBlock(out greeting);
                     }
@@ -3579,7 +3455,7 @@ namespace Communication
                         // timeout on some wakes. The driver reports no framing error. Key byte 0x01 still arrives,
                         // so this is not a large baud miss. One more address recovers some of these. A second miss fails.
                         // FTDI at the same clock does not miss.
-                        if (!openPortHeld)
+                        if (!firmwareHeld)
                         {
                             greetingOk = KWP1281ReadBlock(out greeting);
                         }
@@ -3723,18 +3599,18 @@ namespace Communication
 
                     byte[] startCommMessageDataBytes = startCommMessage.GetMessageDataBytes(this);
 
-                    if (mCommunicationDevice is OpenPortCommunicationDevice openPort)
+                    if (mCommunicationDevice.FirmwareOwnsFastInit)
                     {
                         watch.Start();
                         long overshootMs = WaitUntilElapsedMs(watch, idleWaitMS);
-                        if (openPort.FastInitRequest(startCommMessageDataBytes, out byte[] fastReply))
+                        if (mCommunicationDevice.FastInitRequest(startCommMessageDataBytes, out byte[] fastReply))
                         {
-                            openPort.InjectRx(fastReply);
-                            NoteOpenPortFastInitSent(startCommMessageDataBytes);
+                            mCommunicationDevice.InjectRx(fastReply);
+                            NoteFirmwareFastInitSent(startCommMessageDataBytes);
                             mFastInitRequestSentWatch.Restart();
                             waitingForConnect = true;
                         }
-                        else if (openPort.FastInitPulse())
+                        else if (mCommunicationDevice.FastInitPulse())
                         {
                             if (TransmitMessage(startCommMessageDataBytes, false, 1))
                             {
@@ -3743,12 +3619,12 @@ namespace Communication
                             }
                             else
                             {
-                                DisplayStatusMessage("Failed to write connection message to OpenPort.", StatusMessageType.LOG);
+                                DisplayStatusMessage("Failed to write connection message after fast init pulse.", StatusMessageType.LOG);
                             }
                         }
                         else
                         {
-                            DisplayStatusMessage("OpenPort fast init pulse failed.", StatusMessageType.LOG);
+                            DisplayStatusMessage("Fast init pulse failed.", StatusMessageType.LOG);
                         }
 
                         LogWaitUntilOvershoot("fast-init-idle", idleWaitMS, overshootMs);
@@ -3929,7 +3805,7 @@ namespace Communication
 
             while ((ConnectionStatus != ConnectionStatusType.Disconnected) || (mNumConnectionAttemptsRemaining > 0))
             {
-                bool ch340ReadWait = false;
+                bool pendingReadWait = false;
 
                 lock (mCommunicationDevice)
                 {
@@ -3999,7 +3875,7 @@ namespace Communication
 
                     uint numBytesToReceive = 0;
                     bool success = mCommunicationDevice.GetRxBytesAvailable(ref numBytesToReceive, 4)
-                        && PullCh340Rx(ref numBytesToReceive, pullEvenIfIdle: false);
+                        && PullPendingRx(ref numBytesToReceive, pullEvenIfIdle: false);
 
                     LogKWP2000Performance("Checked read queue, " + numBytesToReceive + " bytes in queue");
 
@@ -4228,8 +4104,8 @@ namespace Communication
                     }
                     #endregion
 
-                    ch340ReadWait = (mCommunicationDevice != null)
-                        && (mCommunicationDevice.Type == DeviceType.CH340)
+                    pendingReadWait = (mCommunicationDevice != null)
+                        && mCommunicationDevice.RxQueueNeedsPendingRead
                         && (IsOutstandingEcho() || IsExpectingResponses());
                 }
 
@@ -4256,10 +4132,10 @@ namespace Communication
                 }
 
                 // Idle wait is a real 2 ms. Thread.Sleep(2) is a Windows tick (~16 ms).
-                // A CH340 pending Read is the wait while an echo or reply is outstanding.
+                // A pending Read is the wait while an echo or reply is outstanding.
                 uint rxWaiting = 0;
                 bool haveRx = (mCommunicationDevice != null) && mCommunicationDevice.GetRxBytesAvailable(ref rxWaiting, 1) && (rxWaiting > 0);
-                if (!haveRx && !ch340ReadWait)
+                if (!haveRx && !pendingReadWait)
                 {
                     Stopwatch idleWait = Stopwatch.StartNew();
                     WaitUntilElapsedMs(idleWait, 2);
@@ -4486,7 +4362,7 @@ namespace Communication
                 if (checkForBytesPendingReceive)
                 {
                     success &= mCommunicationDevice.GetRxBytesAvailable(ref bytesInReceiveQueue, 4)
-                        && PullCh340Rx(ref bytesInReceiveQueue, pullEvenIfIdle: true);
+                        && PullPendingRx(ref bytesInReceiveQueue, pullEvenIfIdle: true);
 
                     if (success && (mNumBytesInReceiveBuffer > 0) && (bytesInReceiveQueue == 0))
                     {
@@ -4523,13 +4399,13 @@ namespace Communication
                             p4MinMs = P4TesterInterByteTimeMinMsWhenConnecting;
                         }
 
-                        // CH340 drops the echo of a single long Write(). Slice that path and
-                        // consume the echo here so it is not armed again below.
+                        // A small RX FIFO can drop the echo of a single long Write(). Slice that path
+                        // and consume the echo here so it is not armed again below.
                         bool echoDrainedDuringSend = false;
                         uint totalBytesWritten;
-                        if (ShouldUseCh340EchoSlices(currentMessageDataBytes, p4MinMs))
+                        if (ShouldUseEchoSlices(currentMessageDataBytes, p4MinMs))
                         {
-                            totalBytesWritten = TransmitBytesCh340Sliced(currentMessageDataBytes, preceedingBytesToIgnore);
+                            totalBytesWritten = TransmitBytesSliced(currentMessageDataBytes, preceedingBytesToIgnore);
                             echoDrainedDuringSend = true;
                         }
                         else
@@ -4587,14 +4463,11 @@ namespace Communication
             return sentMessage;
         }
 
-        // CH340 receive FIFO is ~32 bytes and is not drained during one Write().
-        // Read the echo of each 16-byte slice before the next write. That stays
-        // under the FIFO. The pause is the echo of one slice, about 2 ms at
-        // 124800, and under the 20 ms inter-byte cap at slower bauds.
-        const int CH340_ECHO_SLICE_BYTES = 16;
-        const int CH340_ECHO_SLICE_MARGIN_MS = 10;
+        // A small receive FIFO is not drained during one Write().
+        // Read the echo of each slice before the next write.
+        const int ECHO_SLICE_MARGIN_MS = 10;
 
-        uint Ch340EchoSliceBaud()
+        uint EchoSliceBaud()
         {
             uint baud = DiagnosticSessionBaudRate;
             if (baud == (uint)KWP2000BaudRates.BAUD_UNSPECIFIED)
@@ -4605,30 +4478,31 @@ namespace Communication
             return baud;
         }
 
-        bool ShouldUseCh340EchoSlices(byte[] messageBytes, long p4MinMs)
+        bool ShouldUseEchoSlices(byte[] messageBytes, long p4MinMs)
         {
+            int sliceBytes = (mCommunicationDevice != null) ? mCommunicationDevice.MaxTxBytesBeforeEchoDrain : 0;
             return mConsumeTransmitEcho
-                && (mCommunicationDevice != null)
-                && (mCommunicationDevice.Type == DeviceType.CH340)
+                && (sliceBytes > 0)
                 && (p4MinMs == 0)
                 && (messageBytes != null)
-                && (messageBytes.Length > CH340_ECHO_SLICE_BYTES);
+                && (messageBytes.Length > sliceBytes);
         }
 
-        uint TransmitBytesCh340Sliced(byte[] messageBytes, uint precedingEchoBytesToIgnore)
+        uint TransmitBytesSliced(byte[] messageBytes, uint precedingEchoBytesToIgnore)
         {
-            mCh340EchoMismatch = false;
+            mEchoSliceMismatch = false;
             mNumPreceedingEchoBytesToIgnore = precedingEchoBytesToIgnore;
             mOutstandingEchoBytes = new byte[messageBytes.Length];
             messageBytes.CopyTo(mOutstandingEchoBytes, 0);
 
+            int sliceBytes = mCommunicationDevice.MaxTxBytesBeforeEchoDrain;
             Stopwatch sendTimer = Stopwatch.StartNew();
             long drainMs = 0;
             int sliceCount = 0;
             uint echoed = 0;
             for (int offset = 0; offset < messageBytes.Length; )
             {
-                int sliceLen = Math.Min(CH340_ECHO_SLICE_BYTES, messageBytes.Length - offset);
+                int sliceLen = Math.Min(sliceBytes, messageBytes.Length - offset);
                 byte[] slice = new byte[sliceLen];
                 Array.Copy(messageBytes, offset, slice, 0, sliceLen);
 
@@ -4636,13 +4510,13 @@ namespace Communication
                 bool writeOk = mCommunicationDevice.Write(slice, slice.Length, ref numWritten, 4) && (numWritten == (uint)sliceLen);
                 sliceCount++;
                 Stopwatch drainTimer = Stopwatch.StartNew();
-                bool drained = writeOk && DrainCh340EchoSlice((uint)sliceLen);
+                bool drained = writeOk && DrainEchoSlice((uint)sliceLen);
                 drainMs += drainTimer.ElapsedMilliseconds;
                 if (!drained)
                 {
                     mOutstandingEchoBytes = null;
                     mNumPreceedingEchoBytesToIgnore = 0;
-                    LogCh340EchoSliceTiming(messageBytes.Length, sliceCount, sendTimer.ElapsedMilliseconds, drainMs);
+                    LogEchoSliceTiming(messageBytes.Length, sliceCount, sendTimer.ElapsedMilliseconds, drainMs);
                     DisplayStatusMessage("Did not transmit bytes properly.", StatusMessageType.LOG);
                     return echoed;
                 }
@@ -4651,22 +4525,22 @@ namespace Communication
                 echoed = (uint)offset;
             }
 
-            LogCh340EchoSliceTiming(messageBytes.Length, sliceCount, sendTimer.ElapsedMilliseconds, drainMs);
+            LogEchoSliceTiming(messageBytes.Length, sliceCount, sendTimer.ElapsedMilliseconds, drainMs);
             return echoed;
         }
 
-        void LogCh340EchoSliceTiming(int byteCount, int sliceCount, long totalMs, long drainMs)
+        void LogEchoSliceTiming(int byteCount, int sliceCount, long totalMs, long drainMs)
         {
-            uint baud = Ch340EchoSliceBaud();
+            uint baud = EchoSliceBaud();
 
-            DisplayStatusMessage("CH340 echo slices: " + byteCount + " bytes, " + sliceCount
+            DisplayStatusMessage("Echo slices: " + byteCount + " bytes, " + sliceCount
                 + " slices, " + baud + " baud, " + totalMs + " ms total, " + drainMs + " ms waiting for echo.",
                 StatusMessageType.DEV);
         }
 
-        bool DrainCh340EchoSlice(uint sliceLen)
+        bool DrainEchoSlice(uint sliceLen)
         {
-            mCh340EchoMismatch = false;
+            mEchoSliceMismatch = false;
 
             uint messageRemaining = (mOutstandingEchoBytes == null) ? 0u : (uint)mOutstandingEchoBytes.Length;
             if (messageRemaining < sliceLen)
@@ -4675,19 +4549,19 @@ namespace Communication
             }
 
             uint targetRemaining = messageRemaining - sliceLen;
-            uint baud = Ch340EchoSliceBaud();
+            uint baud = EchoSliceBaud();
 
-            long deadlineMs = ((sliceLen * 10L * 1000L) / baud) + CH340_ECHO_SLICE_MARGIN_MS;
+            long deadlineMs = ((sliceLen * 10L * 1000L) / baud) + ECHO_SLICE_MARGIN_MS;
             Stopwatch sliceTimer = Stopwatch.StartNew();
 
             while (true)
             {
-                if (mCh340EchoMismatch)
+                if (mEchoSliceMismatch)
                 {
                     return false;
                 }
 
-                if (Ch340SliceEchoDrained(targetRemaining))
+                if (SliceEchoDrained(targetRemaining))
                 {
                     return true;
                 }
@@ -4698,30 +4572,29 @@ namespace Communication
                     return false;
                 }
 
-                // A pending read is what makes the CH340 driver pull the chip FIFO.
-                // BytesToRead stays 0 until that happens, so read one byte when the queue looks empty.
+                // A pending read pulls a FIFO that leaves the queue count at 0.
                 uint toRead = (avail > 0) ? avail : 1;
                 ReadAndAppendToReceiveBuffer(toRead);
 
-                if (mCh340EchoMismatch)
+                if (mEchoSliceMismatch)
                 {
                     return false;
                 }
 
-                if (Ch340SliceEchoDrained(targetRemaining))
+                if (SliceEchoDrained(targetRemaining))
                 {
                     return true;
                 }
 
                 if (sliceTimer.ElapsedMilliseconds > deadlineMs)
                 {
-                    DisplayStatusMessage("CH340 echo slice timed out.", StatusMessageType.LOG);
+                    DisplayStatusMessage("Echo slice timed out.", StatusMessageType.LOG);
                     return false;
                 }
             }
         }
 
-        bool Ch340SliceEchoDrained(uint targetRemaining)
+        bool SliceEchoDrained(uint targetRemaining)
         {
             if (mNumPreceedingEchoBytesToIgnore != 0)
             {
@@ -4750,7 +4623,7 @@ namespace Communication
                 currentP4TesterInterByteTimeMinMs = P4TesterInterByteTimeMinMsWhenConnecting;
             }
 
-            if ((currentP4TesterInterByteTimeMinMs > 0) && !(mCommunicationDevice is OpenPortCommunicationDevice))
+            if ((currentP4TesterInterByteTimeMinMs > 0) && mCommunicationDevice.HostAppliesP4InterByteDelay)
             {
                 LogKWP2000Performance("TransmitBytes WriteStartWithInterByteTime " + currentP4TesterInterByteTimeMinMs);
 
@@ -4800,7 +4673,7 @@ namespace Communication
             return totalNumBytesWritten;
         }
 
-        private void NoteOpenPortFastInitSent(byte[] startBytes)
+        private void NoteFirmwareFastInitSent(byte[] startBytes)
         {
             mCurrentMessageSentProperly = (startBytes != null) && (startBytes.Length > 0);
             if (mCurrentMessageSentProperly)
@@ -4818,12 +4691,12 @@ namespace Communication
             return (mOutstandingEchoBytes != null) || (mNumPreceedingEchoBytesToIgnore > 0);
         }
 
-        // CH340 BytesToRead stays 0 until a Read is pending.
-        bool PullCh340Rx(ref uint avail, bool pullEvenIfIdle)
+        // Some cables leave the RX count at 0 until a Read is pending.
+        bool PullPendingRx(ref uint avail, bool pullEvenIfIdle)
         {
             if ((avail > 0)
                 || (mCommunicationDevice == null)
-                || (mCommunicationDevice.Type != DeviceType.CH340)
+                || !mCommunicationDevice.RxQueueNeedsPendingRead
                 || !(pullEvenIfIdle || IsOutstandingEcho() || IsExpectingResponses()))
             {
                 return true;
@@ -4869,7 +4742,7 @@ namespace Communication
 
                 if (!foundEcho)
                 {
-                    mCh340EchoMismatch = true;
+                    mEchoSliceMismatch = true;
                     DisplayStatusMessage("Read incorrect echo from ECU while sending message bytes. Matched first " + numEchoBytesMatched + " of " + numReceivedEchoBytes + " bytes.", StatusMessageType.LOG);
 
                     if (mOutstandingEchoBytes != null)

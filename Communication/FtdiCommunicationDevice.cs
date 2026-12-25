@@ -431,6 +431,46 @@ namespace Communication
             return (status == FTD2XX_NET.FTDI.FT_STATUS.FT_OK);
         }
 
+        public bool ConsumesTransmitEcho { get { return true; } }
+        public bool NeedsDumbModeEcho { get { return true; } }
+        public bool RxQueueNeedsPendingRead { get { return false; } }
+        public int MaxTxBytesBeforeEchoDrain { get { return 0; } }
+        public bool HostAppliesP4InterByteDelay { get { return true; } }
+        public bool FirmwareOwnsSlowInitHandshake { get { return false; } }
+        public bool FirmwareOwnsFastInit { get { return false; } }
+
+        public bool PrepareKlineWake() { return true; }
+
+        public bool PrepareBootmodeLines()
+        {
+            return SetDTR(true) && SetRTS(false);
+        }
+
+        public bool EnableTransmitEcho() { return true; }
+
+        public bool FirmwareSlowInit(byte address, out byte keyByte1, out byte keyByte2)
+        {
+            keyByte1 = 0;
+            keyByte2 = 0;
+            return false;
+        }
+
+        public bool TrySlowInitAddressFallback(byte connectAddress, DataBits dataBits, Parity parity, uint restoreBaud, bool consumeEcho, out uint precedingBytesToIgnore)
+        {
+            precedingBytesToIgnore = 0;
+            return false;
+        }
+
+        public bool FastInitRequest(byte[] request, out byte[] response)
+        {
+            response = Array.Empty<byte>();
+            return false;
+        }
+
+        public bool FastInitPulse() { return false; }
+
+        public void InjectRx(byte[] data) { }
+
         public bool WaitForTransmitDrain(uint timeoutMs)
         {
             if (!CheckIsOpen())
