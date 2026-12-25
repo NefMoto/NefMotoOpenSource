@@ -118,7 +118,7 @@ ecuflash <kwp|bootmode> write <full|diff> image.bin
 
 - Results go to stdout, or to a trailing FILE. Errors, progress, prompts, and `Elapsed` go to stderr.
 - `-h` and `-?` print the usage. `--help` prints the command list. `--version` prints the version. None of them connect.
-- `-v`, `-vv`, and `-vvv` add USER, LOG, and DEV detail. `-d` prints the protocol trace.
+- `-v`, `-vv`, and `-vvv` add USER, LOG, and DEV detail. `-d` prints the protocol trace. With `-vv` or higher, those detail lines start with elapsed time from command start. `-d` TRACE lines use the same prefix.
 - `usb` lists each FTDI, CH340, or OpenPort cable. `--usb N` picks that index. The first free cable is used when it is omitted. OpenPort does KWP2000 and bootmode. [Getting started — Cable](getting-started.md#cable)
 - `layouts` prints the layout names. `--layout` with no name does the same.
 

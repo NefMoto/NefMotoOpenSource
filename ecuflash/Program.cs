@@ -42,6 +42,7 @@ namespace Ecuflash
         static bool Force;
         static int Verbosity;
         static bool DebugTrace;
+        static Stopwatch? CommandClock;
 
         static readonly (int Bytes, string Name, string Word)[] SizeLayouts =
         {
@@ -108,6 +109,7 @@ namespace Ecuflash
 
             int status;
             var started = Stopwatch.StartNew();
+            CommandClock = started;
             try
             {
                 status = Run(request);
@@ -3548,6 +3550,8 @@ namespace Ecuflash
             writer.WriteLine("Output: product lines go to stdout indented two spaces, or to FILE unindented.");
             writer.WriteLine("Stderr: errors, progress, prompts, Elapsed, and -v/-d. Quiet except errors, progress, and Elapsed.");
             writer.WriteLine("-v shows USER status; -vv adds LOG; -vvv adds DEV; -d adds TRACE.");
+            writer.WriteLine("With -vv or higher, USER, LOG, and DEV lines start with elapsed time from command start.");
+            writer.WriteLine("With -d, TRACE lines start with elapsed time from command start.");
             writer.WriteLine();
             writer.WriteLine(SizeLayoutText());
             writer.WriteLine("kwp read cal reads 49152 bytes, 0x0000-0xBFFF. It is not a full flash.");
@@ -3611,7 +3615,7 @@ namespace Ecuflash
             {
                 if (DebugTrace)
                 {
-                    Err(message);
+                    Err(StampElapsed(message));
                 }
 
                 return;
@@ -3639,7 +3643,22 @@ namespace Ecuflash
                     break;
             }
 
+            if ((Verbosity >= 2) && (need >= 1))
+            {
+                message = StampElapsed(message);
+            }
+
             Log(need, message);
+        }
+
+        static string StampElapsed(string message)
+        {
+            if (CommandClock == null)
+            {
+                return message;
+            }
+
+            return FormatElapsed(CommandClock.Elapsed) + " " + message;
         }
 
         static void Result(string message)

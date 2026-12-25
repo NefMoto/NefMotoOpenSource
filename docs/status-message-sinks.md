@@ -38,4 +38,6 @@ Developer note for `StatusMessageType` and where each value goes in the GUI, the
 | `DEV` / `DEV_USER` | stderr | no | no | no | yes | (with `-vvv`) |
 | `TRACE` | stderr | no | no | no | no | yes |
 
+With `-vv` or higher, `USER`, `LOG`, and `DEV` lines are prefixed with elapsed time from command start. With `-d`, `TRACE` lines use the same prefix. Progress, errors, prompts, and the final `Elapsed` line stay unprefixed.
+
 `--help` / `-V` use stdout. Bad-arg usage uses stderr.

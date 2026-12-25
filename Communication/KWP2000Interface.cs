@@ -4248,12 +4248,14 @@ namespace Communication
                     mP3TesterRequestTimeOut.Start();//restart the timer to cause a time out
                 }
 
-                //if we sleep longer, the communication will run slower and could cause timeouts
-                //this sleep makes a big difference in system performance
-                //sleep zero is dangerous, could cause thread starvation of other lower priority threads
-                Thread.Sleep(2);
-
-                //TODO: see if increasing this sleep time reduces the frequenecy of FT_IO_ERROR since FTDI seems to like 5ms sleeps for updating the receive queue status
+                // Idle wait is a real 2 ms. Thread.Sleep(2) is a Windows tick (~16 ms).
+                uint rxWaiting = 0;
+                bool haveRx = (mCommunicationDevice != null) && mCommunicationDevice.GetRxBytesAvailable(ref rxWaiting, 1) && (rxWaiting > 0);
+                if (!haveRx)
+                {
+                    Stopwatch idleWait = Stopwatch.StartNew();
+                    WaitUntilElapsedMs(idleWait, 2);
+                }
             }
 
             ConnectionStatus = ConnectionStatusType.CommunicationTerminated;//we need to do this to ensure any operations or actions fail due to disconnection
