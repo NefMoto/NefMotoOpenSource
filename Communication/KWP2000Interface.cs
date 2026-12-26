@@ -4132,13 +4132,21 @@ namespace Communication
                 }
 
                 // Idle wait is a real 2 ms. Thread.Sleep(2) is a Windows tick (~16 ms).
+                // A cable that does not consume echo fills RX on its own thread and needs that Sleep.
                 // A pending Read is the wait while an echo or reply is outstanding.
                 uint rxWaiting = 0;
                 bool haveRx = (mCommunicationDevice != null) && mCommunicationDevice.GetRxBytesAvailable(ref rxWaiting, 1) && (rxWaiting > 0);
                 if (!haveRx && !pendingReadWait)
                 {
-                    Stopwatch idleWait = Stopwatch.StartNew();
-                    WaitUntilElapsedMs(idleWait, 2);
+                    if ((mCommunicationDevice != null) && !mCommunicationDevice.ConsumesTransmitEcho)
+                    {
+                        Thread.Sleep(2);
+                    }
+                    else
+                    {
+                        Stopwatch idleWait = Stopwatch.StartNew();
+                        WaitUntilElapsedMs(idleWait, 2);
+                    }
                 }
             }
 
