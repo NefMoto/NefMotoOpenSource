@@ -11,12 +11,12 @@ Also sometimes reported as `P1681`. See [P1681 and P0602](../P1681-P0602.md) for
 
 ## Connecting with KWP2000 to clear
 
-- **KWP2000 Info** → **Read EEPROM Mirror** shows the flag byte in the status line.
-- **EEPROM** → **Read EEPROM Mirror** fills the grid, and the legend shows `P0602` **set** or **clear**.
+- **KWP2000 Info** -> **Read EEPROM Mirror** shows the flag byte in the status line.
+- **EEPROM** -> **Read EEPROM Mirror** fills the grid, and the legend shows `P0602` **set** or **clear**.
 
 ## Connecting with bootmode to clear
 
-- **EEPROM** → **Read EEPROM** does the same on the grid. `0x80` means the flag is set. `0x00` means it is clear.
+- **EEPROM** -> **Read EEPROM** does the same on the grid. `0x80` means the flag is set. `0x00` means it is clear.
 
 ## Clear DTCs
 
@@ -30,7 +30,7 @@ A **Canceled** read or write operation, or a write that stops partway can leave 
 
 ## Direct EEPROM modification
 
-Bootmode **EEPROM** → **Clear P0602** clears the flag on the loaded image. When that flag is already clear, the button reads **Set P0602** and sets it.
+Bootmode **EEPROM** -> **Clear P0602** clears the flag on the loaded image. When that flag is already clear, the button reads **Set P0602** and sets it.
 
 **Write EEPROM** actually writes the image to the [EEPROM](eeprom.md#immo-lockout-and-p0602).
 

@@ -2,7 +2,7 @@
 
 Connect setup: [Getting started](getting-started.md). NAK or a wrong ACK: [Troubleshooting](troubleshooting.md#bootmode-nak-or-wrong-ack).
 
-Flash read and write are on the **Flashing** tab. Set the protocol to **Boot Mode** before connecting. OpenPort 2.0 does bootmode; ground the boot pin by hand. [Getting started — OpenPort 2.0](getting-started.md#openport-20).
+Flash read and write are on the **Flashing** tab. Set the protocol to **Boot Mode** before connecting. OpenPort 2.0 does bootmode; ground the boot pin by hand. [Getting started - OpenPort 2.0](getting-started.md#openport-20).
 
 ## When to use it
 
@@ -42,7 +42,7 @@ A monitor uploaded by this tool can be reused accross sessions without rebooting
 
 The default is **57600**. If that fails, try **38400**, especially on a CH340 cable. Use **124800** after you have seen it work on that ECU and cable.
 
-9600 and 19200 often fail on a CH340, with a wrong ACK, a NAK, or a bad readback. Prefer an FTDI cable at those rates. On Linux, set the FTDI latency timer to 2 ms. [Getting started — Cable](getting-started.md#cable). [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
+9600 and 19200 often fail on a CH340, with a wrong ACK, a NAK, or a bad readback. Prefer an FTDI cable at those rates. On Linux, set the FTDI latency timer to 2 ms. [Getting started - Cable](getting-started.md#cable). [Issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 
 For KWP on a CH340, see [CH340 OK?](troubleshooting.md#faq). The limits above are for boot mode. "Connect Bootmode" and baudrates below 10400 and above 38400 **do not apply to M3.8.x/M5.9.2.** See [M3.8.x and M5.9.2](#m38x-and-<b>m592)
 
@@ -53,7 +53,7 @@ For KWP on a CH340, see [CH340 OK?](troubleshooting.md#faq). The limits above ar
 - Set the baud
 - **Connect Boot Mode**
 
-**Read ECU Info** shows the device, CPU, bus registers, and memory. `ecuflash bootmode info` prints the same lines. A trailing FILE saves them. [Flashing — Command line](flashing.md#command-line)
+**Read ECU Info** shows the device, CPU, bus registers, and memory. `ecuflash bootmode info` prints the same lines. A trailing FILE saves them. [Flashing - Command line](flashing.md#command-line)
 
 ## Flash
 

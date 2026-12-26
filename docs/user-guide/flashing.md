@@ -9,14 +9,14 @@ Physical EEPROM is the **EEPROM** tab. [EEPROM](eeprom.md). If a write fails, se
 Unlike boot mode, KWP has no way to see the flash chip ID. Pick the layout
 manually in the combo:
 
-- `29F800BB` — 1 MB, bottom-boot (most ME7.x ECUs)
-- `29F400BB` — 512 KB, bottom-boot (older ME7.x ECUs)
-- `29F200`, `29F200BB` — 256 KB (M3.8.x/M5.9.2)
+- `29F800BB` - 1 MB, bottom-boot (most ME7.x ECUs)
+- `29F400BB` - 512 KB, bottom-boot (older ME7.x ECUs)
+- `29F200`, `29F200BB` - 256 KB (M3.8.x/M5.9.2)
 
 Generally not used for ME7.x ECUs:
 
-- `29F800`, `29F800BT` — 1 MB
-- `29F400`, `29F400BT` — 512 KB
+- `29F800`, `29F800BT` - 1 MB
+- `29F400`, `29F400BT` - 512 KB
 
 BB and BT are the same size with the small sectors at opposite ends. The wrong one can program most of the chip and then fail on the boot cluster. That message is **Wrong Flash Layout**. [Wrong Flash Layout](troubleshooting.md#wrong-flash-layout).
 
@@ -119,7 +119,7 @@ ecuflash <kwp|bootmode> write <full|diff> image.bin
 - Results go to stdout, or to a trailing FILE. Errors, progress, prompts, and `Elapsed` go to stderr.
 - `-h` and `-?` print the usage. `--help` prints the command list. `--version` prints the version. None of them connect.
 - `-v`, `-vv`, and `-vvv` add USER, LOG, and DEV detail. `-d` prints the protocol trace. With `-vv` or higher, those detail lines start with elapsed time from command start. `-d` TRACE lines use the same prefix.
-- `usb` lists each FTDI, CH340, or OpenPort cable. `--usb N` picks that index. The first free cable is used when it is omitted. OpenPort does KWP2000 and bootmode. [Getting started — Cable](getting-started.md#cable)
+- `usb` lists each FTDI, CH340, or OpenPort cable. `--usb N` picks that index. The first free cable is used when it is omitted. OpenPort does KWP2000 and bootmode. [Getting started - Cable](getting-started.md#cable)
 - `layouts` prints the layout names. `--layout` with no name does the same.
 
 ### KWP2000 commands

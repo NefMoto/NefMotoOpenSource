@@ -45,7 +45,7 @@ With the engine running the second `0x01` answers KWP1281 again. The tool holds 
 
 ## Fast init
 
-The wake-up table accepts 23–27 ms low and hands off to the same KWP2000 handler as slow init. A second window, 78–82 ms, uses a separate handler.
+The wake-up table accepts 23-27 ms low and hands off to the same KWP2000 handler as slow init. A second window, 78-82 ms, uses a separate handler.
 
 After the header, the application's receive state machine calls an address filter in the boot sector. A rejected frame is dropped with no reply. The filter switches on the format byte's address mode:
 

@@ -32,8 +32,8 @@ At startup the app checks for a newer release. If one exists, a window shows the
 
 - **Download MSI** opens the installer in your browser. You install it yourself.
 - **View Latest Release** opens the release page.
-- **Help → Check for Updates...** checks now.
-- **Help → Check for Updates at Startup** turns the startup check on or off.
+- **Help -> Check for Updates...** checks now.
+- **Help -> Check for Updates at Startup** turns the startup check on or off.
 
 ## Cable
 
@@ -41,12 +41,12 @@ You need **either**:
 
 - A dumb-mode K+DCAN or KKL cable: USB-to-serial with an FTDI or CH340 chipset, K-line pass-through to the ECU (no protocol translation), **or**
 - A Tactrix OpenPort 2.0 for KWP2000 and bootmode, **or**
-- A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled — the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
+- A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled - the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
 
 > [!WARNING]
 > Ross-Tech HEX-V2 and HEX-NET are not supported. They lack dumb K-line pass-through. Do not use KII-USB. Its pass-through is poor.
 
-FTDI and CH340 both do KWP2000. See [CH340 OK?](troubleshooting.md#faq). Some clone cables fail slow init on either chipset; that is a cable/driver problem, not “CH340 cannot do 5-baud.” Enable **Slow init timing log** on the **KWP2000 Settings** tab when diagnosing connect issues. Bootmode baud caveats for CH340: [Bootmode](bootmode.md#baud).
+FTDI and CH340 both do KWP2000. See [CH340 OK?](troubleshooting.md#faq). Some clone cables fail slow init on either chipset; that is a cable/driver problem, not "CH340 cannot do 5-baud." Enable **Slow init timing log** on the **KWP2000 Settings** tab when diagnosing connect issues. Bootmode baud caveats for CH340: [Bootmode](bootmode.md#baud).
 
 Shopping: any cable that is a USB serial adapter plus a dumb K-line transceiver. No vendor endorsement here.
 
@@ -94,25 +94,25 @@ The CH340 driver has no latency timer.
 
 The connection controls are at the **top of the window**, not on a tab.
 
-- Protocol combo: **KWP2000** or **Boot Mode** (brick recovery — [Bootmode](bootmode.md); EEPROM write needs Boot Mode — [EEPROM](eeprom.md)).
+- Protocol combo: **KWP2000** or **Boot Mode** (brick recovery - [Bootmode](bootmode.md); EEPROM write needs Boot Mode - [EEPROM](eeprom.md)).
 - Device list: pick the USB serial adapter. **Refresh Devices** if it is missing.
 - Connection method: **Slow Init** (default) or **Fast Init**.
 - **Connect Slow Init** / **Connect Fast Init** (the button label follows the method).
 
 Tabs after you are connected:
 
-- **KWP2000 Info** — ident and DTCs (**Read ECU Info**, **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**)
-- **Flashing** — KWP2000 and bootmode read/write ([Flashing](flashing.md))
-- **EEPROM** — physical EEPROM read/write. Immo off, lockout reset, and clear `P0602` on a 95040, 95P08, or 95160 image ([EEPROM](eeprom.md)). On KWP2000, **Read EEPROM Mirror** reads the ECU copy ([Read EEPROM Mirror](eeprom.md#read-eeprom-mirror)).
-- **KWP2000 Logging** — live variables. It is not [ME7Logger](https://nefariousmotorsports.com/forum/). Hidden when the protocol combo is **Boot Mode**.
+- **KWP2000 Info** - ident and DTCs (**Read ECU Info**, **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**)
+- **Flashing** - KWP2000 and bootmode read/write ([Flashing](flashing.md))
+- **EEPROM** - physical EEPROM read/write. Immo off, lockout reset, and clear `P0602` on a 95040, 95P08, or 95160 image ([EEPROM](eeprom.md)). On KWP2000, **Read EEPROM Mirror** reads the ECU copy ([Read EEPROM Mirror](eeprom.md#read-eeprom-mirror)).
+- **KWP2000 Logging** - live variables. It is not [ME7Logger](https://nefariousmotorsports.com/forum/). Hidden when the protocol combo is **Boot Mode**.
 
 ### Options if you have issues or are a developer
 
-- **KWP2000 Settings** — address, timings, **Verify cable in dumb mode**, **Slow init timing log**
+- **KWP2000 Settings** - address, timings, **Verify cable in dumb mode**, **Slow init timing log**
 
 ## Logging and DTCs
 
-**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads ECU identification. OTP boot reads are in [M5.9.2](../M5.9.2.md). `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. See [Flashing — Command line](flashing.md#command-line).
+**KWP2000 Info:** **Read DTCs**, **Read EEPROM Mirror**, **Clear DTCs**, save/load a DTCs file. Those three buttons stay disabled in a programming session. **Read EEPROM Mirror** does not clear anything. For `P0602` or `P1681`, see [P0602](clearing-P0602.md). `ecuflash kwp info` reads ECU identification. OTP boot reads are in [M5.9.2](../M5.9.2.md). `ecuflash kwp dtc read` and `ecuflash kwp dtc clear` do that read and clear without the window. A trailing FILE writes the info or DTC lines to a file. See [Flashing - Command line](flashing.md#command-line).
 
 **KWP2000 Logging:** live variables while KWP2000 is connected. This is not [ME7Logger](https://nefariousmotorsports.com/forum/). After a flash write, logging stays broken until a complete power cycle ([Ident says RAM program after a write](troubleshooting.md#ident-says-ram-program-after-a-write)).
 
@@ -171,7 +171,7 @@ M3.8.x/M5.9.2 does not have a separate boot mode, instead, it uses KWP for both 
 
 ## After you connect
 
-Recommended first action: **KWP2000 Info** → **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing `FILENAME` argument writes those lines to a file. [Flashing — Command line](flashing.md#command-line).
+Recommended first action: **KWP2000 Info** -> **Read ECU Info**, or `ecuflash kwp info`. Optionally **Read DTCs**, or `ecuflash kwp dtc read`. That confirms the session without touching flash. A trailing `FILENAME` argument writes those lines to a file. [Flashing - Command line](flashing.md#command-line).
 
 On an M3.8.x/M5.9.2 OTP boot, info still reads the identification. DTC read and clear say that this boot does not support DTC. With pin 43 off, pass `--slow`. [M3.8.x/M5.9.2](../M5.9.2.md).
 
@@ -187,7 +187,7 @@ Session log:
 
 `%AppData%` is the **roaming** profile folder (`C:\Users\<you>\AppData\Roaming` on current Windows, not `AppData\Local`).
 
-`preferences.json` is in the same folder. Use **Help → App Log → Open App Log** or **Open App Log Location** when reporting connect or flash problems. That file is not a data log.
+`preferences.json` is in the same folder. Use **Help -> App Log -> Open App Log** or **Open App Log Location** when reporting connect or flash problems. That file is not a data log.
 
 ## Next
 
@@ -195,5 +195,5 @@ Session log:
 - [EEPROM](eeprom.md)
 - [Bootmode](bootmode.md)
 - [Troubleshooting](troubleshooting.md)
-- [README](../../README.md) — features, limitations, requirements
-- [KWP2000.md](../KWP2000.md) — developer notes
+- [README](../../README.md) - features, limitations, requirements
+- [KWP2000.md](../KWP2000.md) - developer notes

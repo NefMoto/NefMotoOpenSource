@@ -71,7 +71,7 @@ None of these buttons write to the EEPROM, only the image displayed in the grid.
 
 `ecuflash bootmode immo off` and `ecuflash bootmode lockout clear` read the chip, edit it, save a backup, and write it back. A trailing FILE names the backup. An existing file is left in place and the chip is not written.
 
-Part flags and the rest of the output are in [Flashing — Command line](flashing.md#command-line).
+Part flags and the rest of the output are in [Flashing - Command line](flashing.md#command-line).
 
 ## Next
 

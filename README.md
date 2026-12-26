@@ -5,10 +5,10 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 ## Documentation
 
 - [Docs index](docs/index.md)
-- [Getting started](docs/user-guide/getting-started.md) — install, cable, first connect
-- [Flashing](docs/user-guide/flashing.md) — KWP read/write, layouts, command line
-- [EEPROM](docs/user-guide/eeprom.md) — EEPROM tab, immo off, lockout, `P0602`
-- [Bootmode](docs/user-guide/bootmode.md) — bootstrap connect and flash
+- [Getting started](docs/user-guide/getting-started.md) - install, cable, first connect
+- [Flashing](docs/user-guide/flashing.md) - KWP read/write, layouts, command line
+- [EEPROM](docs/user-guide/eeprom.md) - EEPROM tab, immo off, lockout, `P0602`
+- [Bootmode](docs/user-guide/bootmode.md) - bootstrap connect and flash
 - [Troubleshooting](docs/user-guide/troubleshooting.md)
 
 ## Features
@@ -39,11 +39,11 @@ Open-source tool for reading, writing, and tuning VW/Audi ME7 ECUs via KWP2000
 
 ### Supported Hardware
 
-- **Dumb-mode K+DCAN or KKL cable** — USB-to-serial (FTDI or CH340) and K-line pass-through, with no protocol translation
+- **Dumb-mode K+DCAN or KKL cable** - USB-to-serial (FTDI or CH340) and K-line pass-through, with no protocol translation
 - **Tactrix OpenPort 2.0**
-- **Legacy Ross-Tech HEX-USB or HEX-USB+CAN** — discontinued; see [Requirements](#requirements)
+- **Legacy Ross-Tech HEX-USB or HEX-USB+CAN** - discontinued; see [Requirements](#requirements)
 
-Some clone adapters or drivers may fail slow init. Enable **Slow init timing log** in KWP2000 settings. Fake FTDI **KWP2000**-labeled cables are blacklisted by stock Windows FTDI drivers. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+Some clone adapters or drivers may fail slow init. Enable **Slow init timing log** in KWP2000 settings. Fake FTDI **KWP2000**-labeled cables are blacklisted by stock Windows FTDI drivers. [Getting started - Cable](docs/user-guide/getting-started.md#cable)
 
 ## Limitations
 
@@ -61,19 +61,19 @@ Some clone adapters or drivers may fail slow init. Enable **Slow init timing log
 ### Platform
 
 - The ECUFlasher window and the MSI are Windows only. [Getting started](docs/user-guide/getting-started.md#install)
-- `ecuflash` opens FTDI, CH340, and OpenPort 2.0 cables on macOS and Linux. `ecuflash usb` lists them and does not open the node. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`); OpenPort uses `/dev/cu.usbmodem*`. Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`) and `cdc_acm` for OpenPort (`/dev/ttyACM*`). Opening the node usually requires the `dialout` group. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+- `ecuflash` opens FTDI, CH340, and OpenPort 2.0 cables on macOS and Linux. `ecuflash usb` lists them and does not open the node. macOS FTDI uses the built-in driver (`/dev/cu.usbserial-*`); macOS CH340 needs WCH's DriverKit extension (`/dev/cu.wchusbserial*`); OpenPort uses `/dev/cu.usbmodem*`. Linux uses the kernel `ftdi_sio` and `ch341` drivers (`/dev/ttyUSB*` or `/dev/ttyACM*`) and `cdc_acm` for OpenPort (`/dev/ttyACM*`). Opening the node usually requires the `dialout` group. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Getting started - Cable](docs/user-guide/getting-started.md#cable)
 
 ### ECU Support
 
-- **ME7.x** — primary target; full KWP2000 and bootmode. Most flash chips are 29F800BB (1MB) or 29F400BB (512KB). [Flashing](docs/user-guide/flashing.md#layout)
-- **Fast init** — tries several ECU addresses, one per connection attempt ([issue #123](https://github.com/NefMoto/NefMotoOpenSource/issues/123)). Works on the ME7.1 and ME7.5 bench units. An ECU that ignores the first address connects a few seconds later. [Getting started](docs/user-guide/getting-started.md#fast-init), [KWP2000.md](docs/KWP2000.md)
-- **M5.9.2** — 80C196. Boot Mode does not connect. Use KWP2000. Write needs pin 43 at +12 V. Read needs pin 43 off +12 V. [Bootmode](docs/user-guide/bootmode.md#m592)
-- **Simos 3.x / EDC15** — bootmode flash (layout auto-detect). [Bootmode](docs/user-guide/bootmode.md)
+- **ME7.x** - primary target; full KWP2000 and bootmode. Most flash chips are 29F800BB (1MB) or 29F400BB (512KB). [Flashing](docs/user-guide/flashing.md#layout)
+- **Fast init** - tries several ECU addresses, one per connection attempt ([issue #123](https://github.com/NefMoto/NefMotoOpenSource/issues/123)). Works on the ME7.1 and ME7.5 bench units. An ECU that ignores the first address connects a few seconds later. [Getting started](docs/user-guide/getting-started.md#fast-init), [KWP2000.md](docs/KWP2000.md)
+- **M5.9.2** - 80C196. Boot Mode does not connect. Use KWP2000. Write needs pin 43 at +12 V. Read needs pin 43 off +12 V. [Bootmode](docs/user-guide/bootmode.md#m592)
+- **Simos 3.x / EDC15** - bootmode flash (layout auto-detect). [Bootmode](docs/user-guide/bootmode.md)
 - Some ECUs need different connect timing. [Getting started](docs/user-guide/getting-started.md#connect-with-slow-init)
 
 ### Known Issues
 
-- [Issue #103](https://github.com/NefMoto/NefMotoOpenSource/issues/103) — wrong BT/BB layout aborts with **Wrong Flash Layout**. Pick the opposite layout and **Diff Write Flash**. [Troubleshooting](docs/user-guide/troubleshooting.md#wrong-flash-layout), [Flashing](docs/user-guide/flashing.md#after-an-abort)
+- [Issue #103](https://github.com/NefMoto/NefMotoOpenSource/issues/103) - wrong BT/BB layout aborts with **Wrong Flash Layout**. Pick the opposite layout and **Diff Write Flash**. [Troubleshooting](docs/user-guide/troubleshooting.md#wrong-flash-layout), [Flashing](docs/user-guide/flashing.md#after-an-abort)
 - Other issues: [GitHub Issues](https://github.com/NefMoto/NefMotoOpenSource/issues)
 
 ## Log file
@@ -82,7 +82,7 @@ Session log: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger
 
 `%AppData%` is the **roaming** profile folder (`C:\Users\<you>\AppData\Roaming` on current Windows, not `AppData\Local`).
 
-Preferences (`preferences.json`) live in the same folder. Use **Help → App Log → Open App Log** (or **Open App Log Location**) when reporting connect or flash problems. This is not a data log.
+Preferences (`preferences.json`) live in the same folder. Use **Help -> App Log -> Open App Log** (or **Open App Log Location**) when reporting connect or flash problems. This is not a data log.
 
 ## Building
 
@@ -103,15 +103,15 @@ The MSI is 64-bit and installs to `C:\Program Files\NefMotoECUFlasher`, adding `
 ## Requirements
 
 - Windows for the ECUFlasher window and the MSI. `ecuflash` also runs on macOS and Linux via the release tar.gz archives or a source build. [Getting started](docs/user-guide/getting-started.md#install)
-- [.NET 10 Desktop Runtime (x64)](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe) — the MSI checks for this. The SDK, console runtime, ASP.NET runtime, and .NET 8 Desktop runtime are not sufficient. The Unix `ecuflash` tar.gz archives are self-contained and do not need a separate .NET install.
-- OBD-II/USB cable — **either**:
+- [.NET 10 Desktop Runtime (x64)](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe) - the MSI checks for this. The SDK, console runtime, ASP.NET runtime, and .NET 8 Desktop runtime are not sufficient. The Unix `ecuflash` tar.gz archives are self-contained and do not need a separate .NET install.
+- OBD-II/USB cable - **either**:
   - A dumb-mode K+DCAN or KKL cable: USB-to-serial with an FTDI or CH340 chipset, K-line pass-through to the ECU (no protocol translation), **or**
   - A Tactrix OpenPort 2.0, **or**
-  - A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled — the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
+  - A legacy Ross-Tech HEX-USB or HEX-USB+CAN with Ross-Tech VCP drivers, dumb K-line pass-through, and smart mode disabled - the interface must show up in NefMoto's device list (install VCP per [Ross-Tech](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php) if it does not)
 
 *Ross-Tech HEX-V2 and HEX-NET are not supported; they lack dumb K-line pass-through. Do not use KII-USB (poor pass-through).*
 
-Cheap cables labeled **KWP2000** often use counterfeit FTDI chips that stock Windows FTDI drivers blacklist; they will not enumerate. Use genuine FTDI or CH340. [Getting started — Cable](docs/user-guide/getting-started.md#cable)
+Cheap cables labeled **KWP2000** often use counterfeit FTDI chips that stock Windows FTDI drivers blacklist; they will not enumerate. Use genuine FTDI or CH340. [Getting started - Cable](docs/user-guide/getting-started.md#cable)
 
 ## License
 

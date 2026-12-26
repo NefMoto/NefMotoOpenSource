@@ -45,9 +45,9 @@ Tag the commit on the branch you intend to ship (usually `main` or your release 
 
 ### Verify on GitHub
 
-Open **Actions → Release** for the workflow run, then **Releases** for the published asset and notes.
+Open **Actions -> Release** for the workflow run, then **Releases** for the published asset and notes.
 
-To rebuild an existing tag without moving it, use **Actions → Release → Run workflow** (`workflow_dispatch`) and enter the tag name. The workflow checks out that ref and re-runs every release job. CI deletes any existing GitHub release for that tag first, then publishes a fresh one. That is needed when a tag was deleted and recreated.
+To rebuild an existing tag without moving it, use **Actions -> Release -> Run workflow** (`workflow_dispatch`) and enter the tag name. The workflow checks out that ref and re-runs every release job. CI deletes any existing GitHub release for that tag first, then publishes a fresh one. That is needed when a tag was deleted and recreated.
 
 ## CI workflows
 
@@ -66,8 +66,8 @@ The generated **Downloads** section lists the MSI (with the .NET 10 Desktop Runt
 2. **Windows MSI.** On `windows-latest`: `make release`, `make test CONFIG=Release`, `make installer` ([`Installer/installer.ps1`](../Installer/installer.ps1): local WiX from [`.config/dotnet-tools.json`](../.config/dotnet-tools.json) via `dotnet tool restore` / `dotnet tool run wix`). Uploads the MSI as a workflow artifact.
 3. **Unix tar.gz.** On `ubuntu-latest`, matrix over `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`: `make ecuflash RID=...` (self-contained single-file `ecuflash` plus `MemoryLayouts`, packed as `ecuflash-<tag>-<rid>.tar.gz`). CI always passes `RID`. A local `make ecuflash` with no `RID` guesses the host from `uname`, including Windows. Cross-RID publish from Linux. No MacOS runner. Uploads each archive as a workflow artifact.
 4. **Release notes.** [git-cliff](https://git-cliff.org) via [`taiki-e/install-action@v2`](https://github.com/taiki-e/install-action) (`tool: git-cliff` in `release.yml`, unpinned). The tool version follows that action's manifests (cooldown of a day or so), not a live GitHub release every job. Dependabot only updates the action, which is how cliff moves. **Blind spot:** there is no PR smoke for notes without churning temporary tags. An RC job that fails to generate notes (including a future 3.0) is the smoke. Fix `cliff.toml` or the notes bash before the full tag. Do not add a fake-tag notes job.
-   - **Stable:** `git cliff -l` — changelog since the previous stable tag (`tag_pattern` in `cliff.toml`).
-   - **Pre-release:** `git cliff $prev_tag..$tag` — commits since the previous tag on the line (often the prior RC). CI replaces git-cliff's first line so the header reads `(since $prev_tag)`. git-cliff alone still prints the last **stable** tag there.
+   - **Stable:** `git cliff -l` - changelog since the previous stable tag (`tag_pattern` in `cliff.toml`).
+   - **Pre-release:** `git cliff $prev_tag..$tag` - commits since the previous tag on the line (often the prior RC). CI replaces git-cliff's first line so the header reads `(since $prev_tag)`. git-cliff alone still prints the last **stable** tag there.
 5. **Publish.** Downloads the MSI and tar.gz artifacts, deletes any existing GitHub release for the tag (re-tag / re-run), appends a `## Downloads` section (Windows MSI + four Unix archives), then creates the release via `softprops/action-gh-release@v3`.
 
 CI does **not** pass `--offline` to git-cliff, so PR titles, issue links, and contributor metadata can resolve through the GitHub API.

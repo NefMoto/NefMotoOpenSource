@@ -75,7 +75,7 @@ namespace ECUFlasher
 
             try
             {
-                var fileLines = File.ReadAllLines(fileName, Encoding.Default);
+                var fileLines = TextFile.ReadAllLines(fileName);
 
                 var categories = GetLinesByCategory(fileLines);
 

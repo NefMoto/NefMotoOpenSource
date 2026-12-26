@@ -1,6 +1,6 @@
 # OpenPort 2.0 K-line
 
-This page is the cable protocol for the Tactrix OpenPort 2.0 on KWP2000 and bootmode. End-user steps are in [Getting started — Cable](user-guide/getting-started.md#cable).
+This page is the cable protocol for the Tactrix OpenPort 2.0 on KWP2000 and bootmode. End-user steps are in [Getting started - Cable](user-guide/getting-started.md#cable).
 
 The 64-bit app speaks the cable itself. It does not load `op20pt32.dll`. Cable sources are under `OpenPort/`. The NefMoto adapter is `Communication/OpenPortCommunicationDevice.cs`.
 
@@ -18,13 +18,13 @@ Windows opens, in order: a COM port when `usbser.sys` bound the cable, the Tactr
 
 ## Wire protocol
 
-Host commands are ASCII lines ending in `\r\n`, sometimes followed by payload bytes in the same write. The device answers with ASCII `ar…` lines. Received K-line bytes arrive as binary `ar3` / `ar4` frames on the same stream. After `ar`, a digit is a frame and a letter is a reply.
+Host commands are ASCII lines ending in `\r\n`, sometimes followed by payload bytes in the same write. The device answers with ASCII `ar...` lines. Received K-line bytes arrive as binary `ar3` / `ar4` frames on the same stream. After `ar`, a digit is a frame and a letter is a reply.
 
 Open with `\r\n\r\n`, then `ati`, then `ata`. Every command except `ati` carries a sequence number from 256. Never send `atx`.
 
 K-line connect:
 
-- `ato3 4608 10400 0 <seq>` — ISO9141, `ISO9141_NO_CHECKSUM` (`0x0200`) and `ISO9141_K_LINE_ONLY` (`0x1000`)
+- `ato3 4608 10400 0 <seq>` - ISO9141, `ISO9141_NO_CHECKSUM` (`0x0200`) and `ISO9141_K_LINE_ONLY` (`0x1000`)
 - Pass-all filter immediately: `atf3 1 0 1 <seq>` plus mask `00` and pattern `00`
 - `att3 <len> 0 <budget_us> <seq>` plus the raw K-line bytes. The timeout must be non-zero
 - Channel 4 is ISO14230 on the same K line: `ato4 4608 10400 0 <seq>`. Channels 3 and 4 cannot both be open. Fast init closes channel 3 and opens channel 4

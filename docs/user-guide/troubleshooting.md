@@ -6,16 +6,16 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 
 `%AppData%` is the **roaming** profile folder (`C:\Users\<you>\AppData\Roaming` on current Windows, not `AppData\Local`).
 
-**Help → App Log → Open App Log** or **Open App Log Location**. This is not a data log.
+**Help -> App Log -> Open App Log** or **Open App Log Location**. This is not a data log.
 
 ## Device not in the list
 
 - Click **Refresh Devices**. The list fills after the window loads, and that can take a few seconds. The ECUFlasher window is Windows only. On MacOS and Linux, run `ecuflash usb`.
-- Windows: FTDI needs the official driver and a COM port visible in Device Manager. Clone cables labeled **KWP2000** often use counterfeit FTDI chips. Stock Windows FTDI drivers blacklist those chips, so they will not work. See [Getting started — Cable](getting-started.md#cable).
-- MacOS: a genuine FTDI adapter uses the built-in driver and shows up as `/dev/cu.usbserial-*`. A CH340 adapter needs WCH's DriverKit extension, approved once in System Settings, and shows up as `/dev/cu.wchusbserial*`. See [Getting started — Cable](getting-started.md#cable).
-- Linux: `ecuflash usb` lists `/dev/ttyUSB*` and `/dev/ttyACM*` without opening them. Connecting still needs permission to open the node, typically the `dialout` group. An FTDI adapter also needs its latency timer set to 2 ms. The kernel default is 16. See [Getting started — Cable](getting-started.md#cable).
-- OpenPort 2.0: remove the microSD card if the cable is listed as storage. On Windows 11 Code 39, see [Getting started — OpenPort 2.0](getting-started.md#openport-20).
-- Ross-Tech HEX-USB / HEX-USB+CAN: install [VCP](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php), dumb pass-through, smart mode off. HEX-V2 and HEX-NET never appear as a usable dumb K-line device. See [Getting started — Cable](getting-started.md#cable).
+- Windows: FTDI needs the official driver and a COM port visible in Device Manager. Clone cables labeled **KWP2000** often use counterfeit FTDI chips. Stock Windows FTDI drivers blacklist those chips, so they will not work. See [Getting started - Cable](getting-started.md#cable).
+- MacOS: a genuine FTDI adapter uses the built-in driver and shows up as `/dev/cu.usbserial-*`. A CH340 adapter needs WCH's DriverKit extension, approved once in System Settings, and shows up as `/dev/cu.wchusbserial*`. See [Getting started - Cable](getting-started.md#cable).
+- Linux: `ecuflash usb` lists `/dev/ttyUSB*` and `/dev/ttyACM*` without opening them. Connecting still needs permission to open the node, typically the `dialout` group. An FTDI adapter also needs its latency timer set to 2 ms. The kernel default is 16. See [Getting started - Cable](getting-started.md#cable).
+- OpenPort 2.0: remove the microSD card if the cable is listed as storage. On Windows 11 Code 39, see [Getting started - OpenPort 2.0](getting-started.md#openport-20).
+- Ross-Tech HEX-USB / HEX-USB+CAN: install [VCP](http://www.ross-tech.com/vag-com/usb/virtual-com-port.php), dumb pass-through, smart mode off. HEX-V2 and HEX-NET never appear as a usable dumb K-line device. See [Getting started - Cable](getting-started.md#cable).
 - Try another USB port. Unplug other serial adapters so the list is obvious.
 
 ## Slow init fails
@@ -25,7 +25,7 @@ Log file: `%AppData%\Nefarious Motorsports\NefMoto VW Audi ME7 Flasher Logger\Ne
 - The adapter has to be in **dumb** mode, with no protocol translation. **Verify cable in dumb mode** is on **KWP2000 Settings**.
 - Enable **Slow init timing log** and retry. Compare the handshake against a known-good cable if you have one. Clone cables fail on FTDI and CH340. That is a cable or driver problem, not a CH340-only 5-baud bug.
 - If you just tried **Fast Init**, wait 2.6 seconds, then slow init.
-- Bench: stable +12 V and ground, and K-line actually on the ECU. ME7.5: pin 121 at +12 V for programming. [Getting started — Bench](getting-started.md#bench-vs-in-the-car).
+- Bench: stable +12 V and ground, and K-line actually on the ECU. ME7.5: pin 121 at +12 V for programming. [Getting started - Bench](getting-started.md#bench-vs-in-the-car).
 - In the car, K-line often goes through the cluster. A failed connect there is the handshake, not a bad CH340 chip.
 
 ## Fast init fails
@@ -62,7 +62,7 @@ Developer detail: [KWP2000.md](../KWP2000.md#ram-kernel-after-write-this_is_the_
 
 ## Bootmode NAK or wrong ACK
 
-- Try **57600** or **38400**. Prefer those for first contact. 9600 and 19200 can fail on a CH340 with a wrong ACK, a NAK, or a bad readback. Prefer an FTDI cable at those rates. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Bootmode](bootmode.md#baud), [Getting started — Cable](getting-started.md#cable), [issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
+- Try **57600** or **38400**. Prefer those for first contact. 9600 and 19200 can fail on a CH340 with a wrong ACK, a NAK, or a bad readback. Prefer an FTDI cable at those rates. On Linux, set the FTDI latency timer to 2 ms. The kernel default is 16. [Bootmode](bootmode.md#baud), [Getting started - Cable](getting-started.md#cable), [issue #44](https://github.com/NefMoto/NefMotoOpenSource/issues/44)
 - **124800** is for speed after you have seen it work on that ECU and cable.
 - Confirm the latch sample signal pin, the ECU variant (ME7 / Simos 3 / EDC15), and power. See [Bootmode](bootmode.md).
 
@@ -96,7 +96,7 @@ Yes/No/Cancel prompt about persistent data on a sector that is not the boot clus
 
 ## Reporting a problem
 
-- Use **Help → App Log → Open App Log** and attach a slice around the failure (connect attempt, handshake, first error).
+- Use **Help -> App Log -> Open App Log** and attach a slice around the failure (connect attempt, handshake, first error).
 - Say the protocol (KWP vs Boot Mode), Slow vs Fast init, baud, FTDI vs CH340 vs Ross-Tech, in-car vs bench, ECU (ME7.1 / ME7.5 / other), and the layout XML if flashing.
 - Redact VIN or other personal data if it appears. Binary dumps are not required for a connect bug.
 - Open an issue: <https://github.com/NefMoto/NefMotoOpenSource/issues>
